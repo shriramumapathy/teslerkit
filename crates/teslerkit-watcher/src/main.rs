@@ -1,19 +1,20 @@
-//! The adapter for KDE Plasma, Sway and Hyprland. Does what the extension does on GNOME: watches
+//! The adapter for every desktop but GNOME. Does what the extension does on GNOME: watches
 //! the clipboard, opens the panel on the hotkey, keeps it on top, and pastes.
+mod cinnamon;
 mod filter;
 mod kde;
 mod wayland;
 mod wm;
+mod x11;
 
 use anyhow::{Context, Result};
 use std::{
     io::Write,
     os::unix::net::UnixStream,
-    sync::{mpsc, Arc},
+    sync::{mpsc, Arc, Mutex},
     thread,
     time::Duration,
 };
-use wayland::{Front, Order};
 use zbus::{
     blocking::{connection::Builder, Connection, Proxy},
     fdo::RequestNameFlags,
@@ -29,9 +30,31 @@ const TERMINALS: [&str; 10] = [
     "ghostty",
 ];
 
+const MAX_BYTES: usize = 32 * 1024 * 1024;
+
+pub enum Order {
+    Offer { mime: String, data: Vec<u8> },
+    Paste { terminal: bool },
+}
+
+/// Takes the type, the app it came from, and the content.
+pub type Store = Arc<dyn Fn(String, String, Vec<u8>) + Send + Sync>;
+/// The app in front, as the desktop last reported it.
+pub type Front = Arc<Mutex<String>>;
+
+/// The names under which apps look for this content.
+fn offer_types(mime: &str) -> Vec<&str> {
+    let mut types = match mime {
+        "text/plain" => vec!["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT"],
+        other => vec![other],
+    };
+    types.push(filter::OURS);
+    types
+}
+
 struct Watcher {
     front: Front,
-    /// Only on Sway and Hyprland. KDE has a service for this, which the panel asks directly.
+    /// Not on KDE, which has a service for this, which the panel asks directly.
     shortcut: Option<Arc<wm::Shortcut>>,
 }
 
@@ -104,23 +127,37 @@ fn serve_items(conn: &Connection, front: &Front, send: impl Fn(Order)) -> Result
     Ok(())
 }
 
-/// The hotkey: opens the panel, or closes it.
-fn toggle_panel(conn: &Connection) -> zbus::Result<()> {
-    let nothing = std::collections::HashMap::<String, zbus::zvariant::Value>::new();
-    proxy(conn, PANEL)?.call("Activate", &(nothing,))
+/// The hotkey: opens the panel, or closes it. On X11, window managers only bring a window to the
+/// front if it says when the user asked for it.
+fn toggle_panel(conn: &Connection, pressed: Option<u32>) -> zbus::Result<()> {
+    let mut details = std::collections::HashMap::<&str, zbus::zvariant::Value>::new();
+    if let Some(time) = pressed {
+        details.insert("desktop-startup-id", format!("teslerkit-{time}_TIME{time}").into());
+    }
+    proxy(conn, PANEL)?.call("Activate", &(details,))
 }
 
 fn main() -> Result<()> {
     match std::env::args().nth(1).as_deref() {
         None => watch(),
-        Some("--toggle") => Ok(toggle_panel(&Connection::session()?)?),
+        Some("--toggle") => Ok(toggle_panel(&Connection::session()?, None)?),
         Some(_) => anyhow::bail!("usage: teslerkit-watcher [--toggle]"),
     }
 }
 
 fn watch() -> Result<()> {
     let front = Front::default();
-    let desktop = wm::Wm::detect();
+    let on_x11 = teslerkit_session::is_plain_x11();
+    let desktop = if on_x11 {
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        Some(if desktop.to_lowercase().contains("cinnamon") {
+            wm::Wm::Cinnamon
+        } else {
+            wm::Wm::X11(Arc::new(x11::Hotkey::new(Connection::session()?)?))
+        })
+    } else {
+        wm::Wm::detect()
+    };
     let shortcut = desktop.clone().map(|wm| Arc::new(wm::Shortcut::new(wm)));
     let conn = Builder::session()?
         .serve_at("/dev/teslerkit/Watcher", Watcher { front: front.clone(), shortcut: shortcut.clone() })?
@@ -160,13 +197,16 @@ fn watch() -> Result<()> {
             eprintln!("Could not store a copy: {e}");
         }
     };
-    wayland::run(Arc::new(store), front, inbox, woken)
+    let run = if on_x11 { x11::run } else { wayland::run };
+    run(Arc::new(store), front, inbox, woken)
 }
 
-/// Sway and Hyprland do not tell D-Bus where the desktop is, and D-Bus starts the panel.
+/// Not every desktop tells D-Bus where the desktop is, and D-Bus starts the panel.
 fn share_environment(conn: &Connection) -> Result<()> {
-    let names =
-        ["WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE"];
+    let names = [
+        "WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY", "XDG_CURRENT_DESKTOP", "SWAYSOCK",
+        "HYPRLAND_INSTANCE_SIGNATURE",
+    ];
     let known: std::collections::HashMap<&str, String> =
         names.iter().filter_map(|n| Some((*n, std::env::var(n).ok()?))).collect();
     let bus = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus");
@@ -185,7 +225,6 @@ fn helper(name: &'static str, run: impl FnOnce() -> Result<()> + Send + 'static)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
 
     #[test]
     fn recognises_apps() {

@@ -9,9 +9,11 @@ repository.workspace = true
 anyhow = "1"
 rustix = { version = "1", features = ["event", "fs", "pipe"] }
 serde_json = "1"
+teslerkit-session = { path = "../teslerkit-session" }
 wayland-client = "0.31"
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
 wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+x11rb = { version = "0.14", features = ["randr", "xfixes", "xtest"] }
 xkbcommon = { version = "0.9", default-features = false }
 zbus = "5"

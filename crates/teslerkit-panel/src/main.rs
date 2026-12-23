@@ -129,7 +129,7 @@ impl Ui {
             Adapter::Off => ("TeslerKit is not watching the clipboard yet", Some("Turn On")),
             Adapter::NeedsLogin => ("Log out and back in to finish installing TeslerKit", None),
             Adapter::NeedsWayland => ("Log out and choose Plasma (Wayland) to use TeslerKit", None),
-            Adapter::Unsupported => ("TeslerKit needs GNOME, KDE Plasma, Sway or Hyprland", None),
+            Adapter::Unsupported => ("TeslerKit does not support this desktop yet", None),
         };
         self.setup.set_title(text);
         self.setup.set_button_label(button);

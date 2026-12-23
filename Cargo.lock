@@ -690,6 +690,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gethostname"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
+dependencies = [
+ "rustix",
+ "windows-link 0.2.1",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1529,7 +1539,7 @@ dependencies = [
 
 [[package]]
 name = "teslerkit-convert"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1538,7 +1548,7 @@ dependencies = [
 
 [[package]]
 name = "teslerkit-daemon"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "rusqlite",
@@ -1548,15 +1558,16 @@ dependencies = [
 
 [[package]]
 name = "teslerkit-panel"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "gtk4",
  "libadwaita",
+ "teslerkit-session",
 ]
 
 [[package]]
 name = "teslerkit-record"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -1564,21 +1575,29 @@ dependencies = [
  "ctrlc",
  "futures-util",
  "gstreamer",
+ "teslerkit-session",
  "tokio",
+ "x11rb",
  "zbus 6.8.0",
 ]
 
 [[package]]
+name = "teslerkit-session"
+version = "0.9.0"
+
+[[package]]
 name = "teslerkit-watcher"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "rustix",
  "serde_json",
+ "teslerkit-session",
  "wayland-client",
  "wayland-protocols-misc",
  "wayland-protocols-plasma",
  "wayland-protocols-wlr",
+ "x11rb",
  "xkbcommon",
  "zbus 5.19.0",
 ]
@@ -1951,6 +1970,23 @@ checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
 ]
+
+[[package]]
+name = "x11rb"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a8885a854a8bfdf87a301e53e41b17c5f8f33639903131338b997b1eb614f44"
+dependencies = [
+ "gethostname",
+ "rustix",
+ "x11rb-protocol",
+]
+
+[[package]]
+name = "x11rb-protocol"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "acf4d1bc32aa46eec18caa634ec3cf4c05bfa151f12b93b510b15190f69a1ca8"
 
 [[package]]
 name = "xkbcommon"

@@ -1,5 +1,6 @@
-//! What only Sway and Hyprland need: a floating panel and a hotkey, both set through the socket
-//! by which these desktops take commands. Their config files are never changed.
+//! The hotkey and the floating panel on every desktop but GNOME and KDE. Sway and Hyprland take
+//! commands for these through a socket. Their config files are never changed.
+use crate::cinnamon;
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
 use std::{
@@ -7,7 +8,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     os::unix::net::UnixStream,
     path::PathBuf,
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 const PANEL: &str = "dev.teslerkit.Panel";
@@ -20,12 +21,14 @@ pub enum Wm {
     Sway(PathBuf),
     /// The folder with its sockets
     Hyprland(PathBuf),
+    X11(Arc<crate::x11::Hotkey>),
+    Cinnamon,
 }
 
 /// Keys that belong together, such as Super+Shift+C.
 #[derive(Clone, Debug, PartialEq)]
 struct Keys {
-    /// The values are Hyprland's bits.
+    /// The values are the bits of X11, which Hyprland uses too.
     modifiers: u32,
     key: String,
 }
@@ -40,7 +43,9 @@ const MODIFIERS: [(&str, &str, &str, u32); 4] = [
 
 impl Keys {
     fn from_gtk(text: &str) -> Option<Self> {
-        let (mut rest, mut modifiers) = (text, 0);
+        // An older name that settings may still use
+        let text = text.replace("<Primary>", "<Control>");
+        let (mut rest, mut modifiers) = (text.as_str(), 0);
         while let Some(m) = MODIFIERS.iter().find(|m| rest.starts_with(m.0)) {
             modifiers |= m.3;
             rest = &rest[m.0.len()..];
@@ -134,6 +139,8 @@ impl Wm {
     fn floating_panel(&self) -> Result<()> {
         let class = format!("^{}$", PANEL.replace('.', "[.]"));
         match self {
+            // Windows float there already.
+            Self::X11(_) | Self::Cinnamon => Ok(()),
             Self::Sway(_) => {
                 // One at a time: here, what follows a comma would apply to the window in front.
                 for effect in ["floating enable", "sticky enable"] {
@@ -151,6 +158,9 @@ impl Wm {
 
     fn is_used(&self, keys: &Keys) -> Result<bool> {
         Ok(match self {
+            // The only way to find out is to take them. If that works, they are bound already.
+            Self::X11(hotkey) => !hotkey.reserve(keys.modifiers, &keys.key)?,
+            Self::Cinnamon => cinnamon::used()?.iter().filter_map(|k| Keys::from_gtk(k)).any(|k| k.same(keys)),
             Self::Sway(_) => {
                 let config: Value = serde_json::from_slice(&self.sway(9, "")?)?;
                 used_in_sway_config(config["config"].as_str().unwrap_or_default(), keys)
@@ -168,6 +178,8 @@ impl Wm {
 
     fn bind(&self, keys: &Keys) -> Result<()> {
         match self {
+            Self::X11(_) => Ok(()),
+            Self::Cinnamon => cinnamon::bind(&(keys.join("", |m| m.0) + &keys.key), TOGGLE),
             Self::Sway(_) => self.sway_command(&format!("bindsym {} exec {TOGGLE}", keys.sway())),
             Self::Hyprland(_) => {
                 let modifiers = keys.join(" + ", |m| m.2);
@@ -181,6 +193,9 @@ impl Wm {
 
     fn unbind(&self, keys: &Keys) -> Result<()> {
         match self {
+            Self::X11(hotkey) => hotkey.release(keys.modifiers, &keys.key),
+            // The new keys have replaced them.
+            Self::Cinnamon => Ok(()),
             Self::Sway(_) => self.sway_command(&format!("unbindsym {}", keys.sway())),
             Self::Hyprland(_) => {
                 let modifiers = keys.join(" + ", |m| m.2);
@@ -195,6 +210,9 @@ impl Wm {
     /// Calls `then` each time the user reloads the config, which drops everything set here.
     fn on_reload(&self, then: impl Fn()) -> Result<()> {
         match self {
+            Self::X11(hotkey) => hotkey.serve(then),
+            // It remembers the shortcut itself.
+            Self::Cinnamon => Ok(()),
             Self::Sway(socket) => {
                 let mut stream = UnixStream::connect(socket)?;
                 sway_send(&mut stream, 2, "[\"workspace\"]")?;
@@ -304,7 +322,10 @@ impl Shortcut {
         if let Err(e) = self.wm.floating_panel() {
             eprintln!("The panel will not float: {e:#}");
         }
-        let chosen = choice_file().and_then(|f| fs::read_to_string(f).ok());
+        let chosen = match self.wm {
+            Wm::Cinnamon => cinnamon::current(),
+            _ => choice_file().and_then(|f| fs::read_to_string(f).ok()),
+        };
         let wishes = chosen.iter().map(|c| c.trim()).chain(DEFAULTS);
         let mut active = self.active.lock().unwrap();
         *active = None;

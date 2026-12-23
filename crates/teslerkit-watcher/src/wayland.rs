@@ -1,5 +1,8 @@
 //! The clipboard and the keyboard, both through Wayland protocols.
-use crate::filter::{Filter, Wanted, OURS};
+use crate::{
+    filter::{Filter, Wanted, OURS},
+    offer_types, Front, Order, Store, MAX_BYTES,
+};
 use anyhow::{Context, Result};
 use rustix::{
     event::{poll, PollFd, PollFlags, Timespec},
@@ -38,22 +41,11 @@ use wayland_protocols_wlr::data_control::v1::client::{
 };
 use xkbcommon::xkb;
 
-const MAX_BYTES: usize = 32 * 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 // Key numbers from linux/input-event-codes.h
 const KEY_LEFTCTRL: u32 = 29;
 const KEY_V: u32 = 47;
 const KEY_LEFTSHIFT: u32 = 42;
-
-pub enum Order {
-    Offer { mime: String, data: Vec<u8> },
-    Paste { terminal: bool },
-}
-
-/// Takes the type, the app it came from, and the content.
-pub type Store = Arc<dyn Fn(String, String, Vec<u8>) + Send + Sync>;
-/// The app in front, as the desktop last reported it.
-pub type Front = Arc<Mutex<String>>;
 
 type Types = Mutex<Vec<String>>;
 struct Content {
@@ -173,16 +165,6 @@ pub fn run(store: Store, front: Front, orders: Receiver<Order>, mut wake: UnixSt
         }
     }
     anyhow::bail!("the desktop stopped sharing the clipboard")
-}
-
-/// The names under which apps look for this content.
-fn offer_types(mime: &str) -> Vec<&str> {
-    let mut types = match mime {
-        "text/plain" => vec!["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT"],
-        other => vec![other],
-    };
-    types.push(OURS);
-    types
 }
 
 fn press(input: &OrgKdeKwinFakeInput, v: u32, terminal: bool) {

@@ -122,9 +122,14 @@ pub enum Desktop {
     Kde,
     Sway,
     Hyprland,
+    /// XFCE, MATE, Cinnamon and others on X11
+    X11,
 }
 
 pub fn desktop() -> Desktop {
+    if teslerkit_session::is_plain_x11() {
+        return Desktop::X11;
+    }
     let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
     let names = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_lowercase();
     for name in names.split(':') {
@@ -178,18 +183,30 @@ pub fn enable_adapter() -> bool {
             let args = ["--user", "enable", "--now", "teslerkit-watcher.service"];
             Command::new("systemctl").args(args).status().is_ok_and(|s| s.success())
         }
-        // In a group of its own, so that it outlives the panel.
-        Desktop::Sway | Desktop::Hyprland => {
-            Command::new("teslerkit-watcher").process_group(0).spawn().is_ok()
-        }
+        Desktop::Sway | Desktop::Hyprland => start_watcher(),
+        Desktop::X11 => start_at_login().is_ok() && start_watcher(),
     }
+}
+
+/// In a group of its own, so that it outlives the panel.
+fn start_watcher() -> bool {
+    Command::new("teslerkit-watcher").process_group(0).spawn().is_ok()
+}
+
+fn start_at_login() -> std::io::Result<()> {
+    let folder = glib::user_config_dir().join("autostart");
+    std::fs::create_dir_all(&folder)?;
+    // GNOME and KDE start their own parts of TeslerKit.
+    let entry = "[Desktop Entry]\nType=Application\nName=TeslerKit\nComment=Clipboard history and shortcut\n\
+                 Exec=/usr/bin/teslerkit-watcher\nTryExec=/usr/bin/teslerkit-watcher\nIcon=dev.teslerkit.Panel\nNotShowIn=GNOME;KDE;\n";
+    std::fs::write(folder.join("dev.teslerkit.Watcher.desktop"), entry)
 }
 
 /// These desktops only start what their config names, and that file belongs to the user.
 /// Returns the file and the line to add.
 pub fn login_line() -> Option<(&'static str, &'static str)> {
     match desktop() {
-        Desktop::Gnome | Desktop::Kde => None,
+        Desktop::Gnome | Desktop::Kde | Desktop::X11 => None,
         Desktop::Sway => Some(("~/.config/sway/config", "exec teslerkit-watcher")),
         Desktop::Hyprland => {
             let old = glib::user_config_dir().join("hypr/hyprland.conf").exists()
@@ -224,7 +241,7 @@ const KDE_ACTION: [&str; 4] =
     ["dev.teslerkit.Panel", "toggle-panel", "TeslerKit", "Open or close TeslerKit"];
 
 pub fn shortcut() -> Option<String> {
-    if matches!(desktop(), Desktop::Sway | Desktop::Hyprland) {
+    if matches!(desktop(), Desktop::Sway | Desktop::Hyprland | Desktop::X11) {
         let keys: String = invoke(WATCHER, "Shortcut", None).ok()?.child_value(0).get()?;
         return Some(keys).filter(|k| !k.is_empty());
     }
@@ -238,7 +255,7 @@ pub fn shortcut() -> Option<String> {
 
 /// Returns false if the keys cannot be used.
 pub fn set_shortcut(accelerator: &str) -> bool {
-    if matches!(desktop(), Desktop::Sway | Desktop::Hyprland) {
+    if matches!(desktop(), Desktop::Sway | Desktop::Hyprland | Desktop::X11) {
         return invoke(WATCHER, "SetShortcut", Some((accelerator,).to_variant()))
             .is_ok_and(|r| r.child_value(0).get() == Some(true));
     }

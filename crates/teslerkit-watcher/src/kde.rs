@@ -35,7 +35,7 @@ pub fn serve_shortcut(conn: &Connection) -> Result<()> {
     let path: OwnedObjectPath = keys.call("getComponent", &(ACTION[0],))?;
     let component = Proxy::new(conn, SHORTCUTS.0, path, "org.kde.kglobalaccel.Component")?;
     for _press in component.receive_signal("globalShortcutPressed")? {
-        if let Err(e) = toggle_panel(conn) {
+        if let Err(e) = toggle_panel(conn, None) {
             eprintln!("Could not open the panel: {e}");
         }
     }

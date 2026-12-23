@@ -72,6 +72,15 @@ pub async fn notify(bus: &Connection, title: &str, body: &str) {
     let _ = send(bus, title, body, &[]).await;
 }
 
+/// Shows a hint until it is hidden again.
+pub async fn show(bus: &Connection, title: &str, body: &str) -> Option<u32> {
+    send(bus, title, body, &[]).await.ok()
+}
+
+pub async fn hide(bus: &Connection, id: u32) {
+    let _ = bus.call_method(Some(NOTIFY.0), NOTIFY.1, Some(NOTIFY.0), "CloseNotification", &(id,)).await;
+}
+
 /// Shows a notification with one button. Returns whether it was pressed within a minute.
 pub async fn ask(bus: &Connection, title: &str, body: &str, button: &str) -> Result<bool> {
     let proxy = zbus::Proxy::new(bus, NOTIFY.0, NOTIFY.1, NOTIFY.0).await?;

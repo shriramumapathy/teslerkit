@@ -26,7 +26,7 @@ background removal for the camera.
 
 | | v1 | v2 |
 |---|---|---|
-| Desktops | GNOME on Wayland | KDE Plasma on Wayland (**built**, tested on 5.27 only), Sway and Hyprland (**built**; Hyprland not yet run), then X11 desktops |
+| Desktops | GNOME on Wayland | KDE Plasma on Wayland (**built**, tested on 5.27 only), Sway and Hyprland (**built**; Hyprland not yet run), XFCE, MATE and Cinnamon on X11 (**built**) |
 | Distros | Ubuntu 24.04 and newer | Any, through Flathub, AUR and an RPM repo |
 | Processors | x86-64 | ARM64 |
 
@@ -41,14 +41,15 @@ background removal for the camera.
 - **Secrets:** a copy marked as sensitive by a password manager is never stored. This includes
   the unmarked copy GNOME makes of it when the source app closes. Apps that do not mark their
   copies cannot be detected, so users can also exclude an app from the menu next to its items.
-  The app is the one in focus at the time of the copy.
+  The app is the one in focus at the time of the copy. On X11, it is the one that made it.
 - Choosing an item puts it on the clipboard and pastes it into the previous window. Terminals
   get Ctrl+Shift+V.
 - Pausing stops all saving until resumed, also across restarts.
 
 ### 3.2 Capture
 
-- Screenshot of an area, a window or a screen, through the desktop portal.
+- Screenshot of an area, a window or a screen, through the desktop portal. X11 desktops have no
+  such portal, so there TeslerKit has its own picker, which can also record an area.
 - Recording of a window or a screen, with microphone, system sound and camera each optional.
 - The camera is a square bubble. Its corner and size (small, medium, large) are chosen before
   recording. Default: bottom right, a fifth of the screen height.
@@ -104,7 +105,7 @@ background removal for the camera.
 | Part | Built with | Lifetime |
 |---|---|---|
 | `extension/` | GJS | With the shell. Kept small, since a fault here affects the desktop |
-| `teslerkit-watcher` | Rust, Wayland, zbus | With the session. The extension's place on KDE, Sway and Hyprland |
+| `teslerkit-watcher` | Rust, Wayland, X11, zbus | With the session. The extension's place on every other desktop |
 | `teslerkit-daemon` | Rust, zbus, SQLite. No GTK | Always |
 | `teslerkit-panel` | Rust, GTK4, libadwaita | Opened by the hotkey, exits when closed |
 | `teslerkit-record` | Rust, GStreamer, PipeWire | One per recording |
@@ -162,6 +163,29 @@ The same program, with other means for three of the jobs. It never changes the u
 - Sway's portal saves every screenshot as `/tmp/out.png`, so it is moved to Pictures.
 - Headless Sway without a graphics card cannot share its screen. **Recording on Sway, and everything
   on Hyprland, has yet to be tried on a real computer.**
+
+### The X11 adapter
+
+For every X11 desktop except GNOME and KDE. `teslerkit-session` decides which one applies.
+
+| Job | How |
+|---|---|
+| Watch and set the clipboard | XFixes and the CLIPBOARD selection, in pieces (INCR) if big |
+| Hotkey | `XGrabKey`. It fails if another program has the keys, and then the next choice is tried |
+| Hotkey on Cinnamon | One of its custom shortcuts, through `gsettings` |
+| Know the app | `_GTK_APPLICATION_ID` or `WM_CLASS` of a window of the program that owns the copy |
+| Paste | XTEST |
+| Capture | Own picker, then GStreamer's `ximagesrc` |
+
+- When an app closes, the desktop's clipboard manager takes over its copy, unmarked. That program
+  also owns the CLIPBOARD_MANAGER selection, and nothing it puts on the clipboard is stored.
+  Clipboard managers that do not own it, such as some that users add themselves, are only caught if
+  they act within 100 ms.
+- Cinnamon keeps every combination with Super for itself. A grab succeeds there but never fires.
+- Window managers only focus the panel if it says when the user pressed the keys, so that time is
+  passed along as a startup ID.
+- Xlib ends the program on any error, and `ximagesrc` causes one when the recorded window is
+  minimised or closed. The recorder ignores them. A minimised window stays as its last picture.
 
 ### D-Bus interface `dev.teslerkit.Daemon1`
 

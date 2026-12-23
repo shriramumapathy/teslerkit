@@ -2,13 +2,14 @@
 mod desktop;
 mod pipeline;
 mod portal;
+mod x11;
 
 use ashpd::desktop::ResponseError;
 use anyhow::{bail, Context, Result};
 use clap::Parser;
 use desktop::StopFlag;
 use gst::{glib, prelude::*};
-use pipeline::{Bubble, BubbleSize, Corner, Screen, Settings};
+use pipeline::{Bubble, BubbleSize, Corner, Screen, Settings, Source};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -158,10 +159,31 @@ fn keep_screenshot(file: PathBuf, temporary: &Path, pictures: &Path) -> Result<P
     Ok(target)
 }
 
+async fn pick_on_x11(bus: &zbus::Connection) -> Result<Option<x11::Picked>> {
+    let hint = "Drag over an area or click a window. Press Enter for the whole screen, Esc to cancel.";
+    let shown = desktop::show(bus, "Choose what to capture", hint).await;
+    let picked = tokio::task::spawn_blocking(x11::pick).await?;
+    if let Some(id) = shown {
+        desktop::hide(bus, id).await;
+    }
+    // Give the hint and the frame time to disappear from the screen.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    picked
+}
+
 async fn screenshot(bus: &zbus::Connection) -> Result<()> {
     // GNOME freezes the picture at once, so let the panel fade out first.
     tokio::time::sleep(Duration::from_millis(350)).await;
-    let Some(file) = portal::screenshot().await? else { return Ok(()) };
+    let file = if teslerkit_session::is_plain_x11() {
+        let Some(picked) = pick_on_x11(bus).await? else { return Ok(()) };
+        gst::init()?;
+        let file = std::env::temp_dir().join(format!("teslerkit-{}.png", std::process::id()));
+        pipeline::save_picture(picked, &file)?;
+        file
+    } else {
+        let Some(file) = portal::screenshot().await? else { return Ok(()) };
+        file
+    };
     let pictures = glib::user_special_dir(glib::UserDirectory::Pictures)
         .unwrap_or_else(|| glib::home_dir().join("Pictures"));
     let file = keep_screenshot(file, &std::env::temp_dir(), &pictures)?;
@@ -208,7 +230,18 @@ fn record(args: &Args, runtime: &tokio::runtime::Runtime, bus: &zbus::Connection
     }
     let stop = StopFlag::default();
     let screen = match args.pipewire_node {
-        Some(node) => Screen { node, fd: None, size_fd: None },
+        Some(node) => Source::PipeWire(Screen { node, fd: None, size_fd: None }),
+        None if teslerkit_session::is_plain_x11() => {
+            let Some(picked) = runtime.block_on(pick_on_x11(bus))? else {
+                println!("Cancelled.");
+                return Ok(());
+            };
+            x11::survive_errors();
+            if let Some(window) = picked.window {
+                x11::stop_when_closed(window.id, stop.clone());
+            }
+            Source::X11(picked)
+        }
         None => {
             println!("Choose what to share in the dialog.");
             let picked = runtime.block_on(portal::pick_screen());
@@ -225,7 +258,7 @@ fn record(args: &Args, runtime: &tokio::runtime::Runtime, bus: &zbus::Connection
             }
             let (screen, active) = picked?;
             runtime.spawn(portal::stop_when_closed(active, stop.clone()));
-            screen
+            Source::PipeWire(screen)
         }
     };
     let flag = stop.clone();

@@ -1,5 +1,6 @@
 //! The GStreamer graph. Every source is timed by one monotonic clock, which is what
 //! keeps screen, camera and sound together over long recordings.
+use crate::x11::Picked;
 use anyhow::{bail, Context, Result};
 use gst::prelude::*;
 use std::{
@@ -16,8 +17,14 @@ pub struct Screen {
     pub size_fd: Option<OwnedFd>,
 }
 
+/// Where the picture of the screen comes from.
+pub enum Source {
+    PipeWire(Screen),
+    X11(Picked),
+}
+
 pub struct Settings {
-    pub screen: Screen,
+    pub screen: Source,
     pub camera: Option<String>,
     pub bubble: Bubble,
     pub mic: bool,
@@ -76,6 +83,36 @@ impl Bubble {
     }
 }
 
+/// Reads a part of the X11 screen, or a window even while others cover it.
+fn x11_source(picked: &Picked) -> String {
+    let (id, a) = match &picked.window {
+        Some(w) => (format!("xid={}", w.id), w.inside),
+        None => (String::new(), picked.area),
+    };
+    let (right, bottom) = (a.x + a.width - 1, a.y + a.height - 1);
+    format!("ximagesrc name=screen use-damage=false {id} startx={} starty={} endx={right} endy={bottom}", a.x, a.y)
+}
+
+/// Saves one picture of an area as PNG.
+pub fn save_picture(picked: Picked, to: &Path) -> Result<()> {
+    let picked = Picked { window: None, ..picked };
+    let pipe = gst::parse::launch(&format!(
+        "{} show-pointer=false num-buffers=1 ! videoconvert ! video/x-raw,format=RGB ! pngenc ! filesink name=out",
+        x11_source(&picked)
+    ))?;
+    let bin = pipe.downcast_ref::<gst::Bin>().context("not a pipeline")?;
+    bin.by_name("out").context("no file")?.set_property("location", to.to_str().context("path is not UTF-8")?);
+    let _ = pipe.set_state(gst::State::Playing);
+    let kinds = [gst::MessageType::Eos, gst::MessageType::Error];
+    let end = pipe.bus().context("no bus")?.timed_pop_filtered(gst::ClockTime::from_seconds(10), &kinds);
+    let _ = pipe.set_state(gst::State::Null);
+    match end.as_ref().map(|m| m.view()) {
+        Some(gst::MessageView::Eos(_)) => Ok(()),
+        Some(gst::MessageView::Error(e)) => bail!("{}", e.error()),
+        _ => bail!("the screen sent no picture"),
+    }
+}
+
 fn describe(s: &Settings, (w, h): (i32, i32)) -> String {
     // The mixers are forced live so they always follow the clock: a still screen or a silent
     // or late source gets filled in, instead of holding up everything else. They start before
@@ -88,8 +125,12 @@ fn describe(s: &Settings, (w, h): (i32, i32)) -> String {
            ! x264enc tune=zerolatency speed-preset=veryfast pass=qual quantizer=23 key-int-max={gop} \
            ! video/x-h264,profile=high ! queue ! mux. \
          matroskamux name=mux ! filesink name=file \
-         pipewiresrc name=screen do-timestamp=true keepalive-time=500 \
+         {source} \
            ! queue leaky=downstream max-size-buffers=3 ! videoconvert n-threads=2 ! {YUV} ! mix.sink_0 ",
+        source = match &s.screen {
+            Source::PipeWire(_) => "pipewiresrc name=screen do-timestamp=true keepalive-time=500".into(),
+            Source::X11(picked) => format!("{} ! video/x-raw,framerate={}/1", x11_source(picked), s.fps),
+        },
         fps = s.fps,
         gop = s.fps * 2,
     );
@@ -161,7 +202,13 @@ fn frame_size(screen: &Screen) -> Result<(i32, i32)> {
 }
 
 pub fn build(s: &Settings) -> Result<gst::Pipeline> {
-    let size = frame_size(&s.screen)?;
+    let size = match &s.screen {
+        Source::PipeWire(screen) => frame_size(screen)?,
+        Source::X11(picked) => {
+            let area = picked.window.map_or(picked.area, |w| w.inside);
+            (area.width.max(2) & !1, area.height.max(2) & !1)
+        }
+    };
     build_sized(s, size)
 }
 
@@ -174,7 +221,9 @@ fn build_sized(s: &Settings, size: (i32, i32)) -> Result<gst::Pipeline> {
     let get = |name: &str| pipe.by_name(name).with_context(|| format!("missing {name}"));
 
     get("file")?.set_property("location", s.output.to_str().context("output path is not UTF-8")?);
-    connect(&get("screen")?, s.screen.node, &s.screen.fd)?;
+    if let Source::PipeWire(screen) = &s.screen {
+        connect(&get("screen")?, screen.node, &screen.fd)?;
+    }
     if let Some(cam) = s.camera.as_deref().filter(|c| *c != FAKE_CAMERA) {
         get("camera")?.set_property("device", cam);
     }
@@ -262,6 +311,7 @@ pub fn finish(pipe: &gst::Pipeline) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::x11::{Area, PickedWindow};
     use clap::ValueEnum;
 
     const BUBBLE: Bubble = Bubble { corner: Corner::BottomRight, size: BubbleSize::Medium };
@@ -283,9 +333,15 @@ mod tests {
     #[test]
     fn every_source_combination_builds() {
         gst::init().unwrap();
-        for n in 0..8 {
+        for n in 0..16 {
             let settings = Settings {
-                screen: Screen { node: 1, fd: None, size_fd: None },
+                screen: if n & 8 > 0 {
+                    let area = Area { x: 10, y: 20, width: 300, height: 200 };
+                    let window = (n & 1 > 0).then_some(PickedWindow { id: 1, inside: area });
+                    Source::X11(Picked { area, window })
+                } else {
+                    Source::PipeWire(Screen { node: 1, fd: None, size_fd: None })
+                },
                 camera: (n & 1 > 0).then(|| FAKE_CAMERA.into()),
                 bubble: BUBBLE,
                 mic: n & 2 > 0,

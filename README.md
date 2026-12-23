@@ -1,7 +1,7 @@
 # TeslerKit
 
 Clipboard history, screenshots, a screen recorder with a camera bubble, and offline file conversion,
-for Ubuntu and Kubuntu 24.04+, on GNOME, KDE Plasma, Sway or Hyprland, with Wayland.
+for Ubuntu and Kubuntu 24.04+, on GNOME, KDE Plasma, Sway or Hyprland with Wayland, or on XFCE, MATE or Cinnamon with X11.
 Named after Larry Tesler, who developed cut, copy and paste, and whose law says that every app has
 some complexity that cannot be removed, only moved. It should not be moved to you.
 
@@ -13,7 +13,7 @@ Download the `.deb` from [Releases](https://github.com/shriramumapathy/teslerkit
 run this in the folder where you saved it:
 
 ```bash
-sudo apt install ./teslerkit_0.8.0_amd64.deb
+sudo apt install ./teslerkit_0.9.0_amd64.deb
 ```
 
 Log out and back in. Open **TeslerKit** from your apps and press **Turn On**. After an update, log out
@@ -39,6 +39,15 @@ starts at every login:
   from a text console.
 - Tested on Sway 1.9, except for recording. On Hyprland, only the commands have been checked, with
   version 0.57: it has not run there yet.
+
+**On XFCE, MATE, Cinnamon** and other desktops that use X11, press **Turn On** right after installing.
+It then starts at every login, if your desktop supports autostart.
+
+- For a screenshot or recording, drag over an area or click a window. **Enter** takes the whole
+  screen, **Esc** cancels.
+- On Cinnamon, the shortcut is also listed under Keyboard, Shortcuts, Custom Shortcuts.
+- Tested on XFCE 4.18, MATE 1.26 and Cinnamon 6.0, which Ubuntu 24.04 has. Cinnamon's Wayland session
+  is not supported.
 
 Coming from Satchel 0.3 or older? Installing this replaces it and keeps your history. Turn it on
 again, and set your shortcut and recording options again if you had changed them.
