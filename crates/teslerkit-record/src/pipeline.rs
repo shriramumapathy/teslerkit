@@ -158,7 +158,7 @@ impl Encoder {
                 let rate = (i64::from(width) * i64::from(height) * i64::from(fps) / 10).max(1_000_000);
                 format!(
                     "openh264enc usage-type=screen complexity=low rate-control=bitrate bitrate={rate} \
-                     max-bitrate={} gop-size={gop} multi-thread=0 ! h264parse",
+                     max-bitrate={} gop-size={gop} multi-thread=0 ! h264parse name=parse",
                     rate * 2
                 )
             }
@@ -264,6 +264,21 @@ pub fn build(s: &Settings) -> Result<gst::Pipeline> {
     build_sized(s, size)
 }
 
+/// When the screen's stream starts, the mixer can give two frames the same time, and h264parse then
+/// takes it from the second. Without one the frame would be left out of the file, and everything up
+/// to the next full picture would be drawn on top of the wrong one.
+fn keep_times(parse: &gst::Element) -> Result<()> {
+    parse.static_pad("src").context("no pad")?.add_probe(gst::PadProbeType::BUFFER, |_, info| {
+        if let Some(buffer) = info.buffer_mut().filter(|b| b.pts().is_none()) {
+            // The same thing here, because OpenH264 never changes the order of frames.
+            let time = buffer.dts();
+            buffer.make_mut().set_pts(time);
+        }
+        gst::PadProbeReturn::Ok
+    });
+    Ok(())
+}
+
 fn build_sized(s: &Settings, size: (i32, i32)) -> Result<gst::Pipeline> {
     let pipe = gst::parse::launch(&describe(s, s.encoder, size))?
         .downcast::<gst::Pipeline>()
@@ -272,6 +287,9 @@ fn build_sized(s: &Settings, size: (i32, i32)) -> Result<gst::Pipeline> {
     pipe.use_clock(Some(&gst::SystemClock::obtain()));
     let get = |name: &str| pipe.by_name(name).with_context(|| format!("missing {name}"));
 
+    if let Some(parse) = pipe.by_name("parse") {
+        keep_times(&parse)?;
+    }
     get("file")?.set_property("location", s.output.to_str().context("output path is not UTF-8")?);
     if let Source::PipeWire(screen) = &s.screen {
         connect(&get("screen")?, screen.node, &screen.fd)?;
@@ -404,6 +422,39 @@ mod tests {
             };
             build_sized(&settings, (1920, 1080)).unwrap();
         }
+    }
+
+    #[test]
+    fn no_frame_loses_its_time() {
+        gst::init().unwrap();
+        let pipe = gst::parse::launch(
+            "videotestsrc num-buffers=20 ! video/x-raw,width=320,height=240,framerate=20/1 ! openh264enc \
+             ! h264parse name=parse ! video/x-h264,stream-format=avc ! fakesink name=end",
+        )
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let parse = pipe.by_name("parse").unwrap();
+        // What h264parse itself does now and then, here to every frame
+        parse.static_pad("src").unwrap().add_probe(gst::PadProbeType::BUFFER, |_, info| {
+            info.buffer_mut().unwrap().make_mut().set_pts(gst::ClockTime::NONE);
+            gst::PadProbeReturn::Ok
+        });
+        keep_times(&parse).unwrap();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let times = seen.clone();
+        pipe.by_name("end").unwrap().static_pad("sink").unwrap().add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+            times.lock().unwrap().push(info.buffer().unwrap().pts().map(|t| t.mseconds()));
+            gst::PadProbeReturn::Ok
+        });
+        pipe.set_state(gst::State::Playing).unwrap();
+        let end = pipe.bus().unwrap().timed_pop_filtered(
+            gst::ClockTime::from_seconds(10),
+            &[gst::MessageType::Eos, gst::MessageType::Error],
+        );
+        pipe.set_state(gst::State::Null).unwrap();
+        assert_eq!(end.unwrap().type_(), gst::MessageType::Eos);
+        assert_eq!(*seen.lock().unwrap(), (0..20).map(|n| Some(n * 50)).collect::<Vec<_>>());
     }
 
     #[test]
