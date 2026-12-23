@@ -1,3 +1,11 @@
+teslerkit (0.6.0) noble; urgency=medium
+
+  * Recipes: save a conversion and run it again with one click.
+  * Resize pictures and videos while converting.
+  * Put the result on the clipboard, ready to paste.
+
+ -- TeslerKit developers <noreply@teslerkit.invalid>  Wed, 23 Dec 2026 12:00:00 +0000
+
 teslerkit (0.5.0) noble; urgency=medium
 
   * Convert documents: Office files to PDF, and Word, Markdown, web pages and

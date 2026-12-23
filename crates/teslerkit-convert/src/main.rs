@@ -31,6 +31,9 @@ struct Args {
     /// Video: keep the result under this many megabytes
     #[arg(long, value_name = "MB", value_parser = clap::value_parser!(u32).range(1..=100_000))]
     fit: Option<u32>,
+    /// Pictures and videos: longest side in pixels. Never enlarges
+    #[arg(long, value_name = "PIXELS", value_parser = clap::value_parser!(u32).range(16..=20_000))]
+    resize: Option<u32>,
     /// Pictures: remove location, camera and other details
     #[arg(long)]
     strip: bool,
@@ -177,12 +180,17 @@ fn image(input: &Path, args: &Args, work: &Workspace) -> Result<()> {
     symlink(input, &link)?;
     let made = work.temp.join(format!("out.{}", args.to.extension()));
     let mut cmd = program("vips");
-    cmd.current_dir(&work.temp).args(["autorot", "input"]);
+    // Both also turn the picture upright.
+    let task = if args.resize.is_some() { "thumbnail" } else { "autorot" };
+    cmd.current_dir(&work.temp).args([task, "input"]);
     cmd.arg(format!(
         "out.{}{}",
         args.to.extension(),
         media::vips_options(args.to, args.quality, args.strip)
     ));
+    if let Some(side) = args.resize.map(|s| s.to_string()) {
+        cmd.args([&side, "--height", &side, "--size", "down"]);
+    }
     execute(cmd, |_| None)?;
     if made != work.partial {
         fs::copy(&made, &work.partial).map_err(|e| explain(&e.to_string()))?;
@@ -194,7 +202,7 @@ fn media(input: &Path, args: &Args, work: &Workspace) -> Result<()> {
     let info = media::probe(input)?;
     let Some(limit) = args.fit.filter(|_| args.to.kind() == Kind::Video && args.to != Format::Gif)
     else {
-        let options = media::ffmpeg_args(args.to, args.level, &info, None)?;
+        let options = media::ffmpeg_args(args.to, args.level, &info, args.resize, None)?;
         return ffmpeg(input, options, Some(&work.partial), &info, work, (0.0, 1.0));
     };
     let limit = limit as u64 * 1_000_000;
@@ -205,9 +213,9 @@ fn media(input: &Path, args: &Args, work: &Workspace) -> Result<()> {
         let mut plan = media::budget(target, &info, seconds)?;
         plan.height = plan.height.min(tallest);
         // The first pass only measures. It is the quicker one.
-        let first = media::ffmpeg_args(args.to, args.level, &info, Some((plan, 1)))?;
+        let first = media::ffmpeg_args(args.to, args.level, &info, args.resize, Some((plan, 1)))?;
         ffmpeg(input, first, None, &info, work, (0.0, 0.35))?;
-        let second = media::ffmpeg_args(args.to, args.level, &info, Some((plan, 2)))?;
+        let second = media::ffmpeg_args(args.to, args.level, &info, args.resize, Some((plan, 2)))?;
         ffmpeg(input, second, Some(&work.partial), &info, work, (0.35, 0.65))?;
         let size = fs::metadata(&work.partial)?.len();
         if size <= limit {

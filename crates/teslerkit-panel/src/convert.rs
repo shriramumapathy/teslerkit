@@ -1,6 +1,7 @@
 //! The dialog that asks what a file should become.
 use crate::{
     jobs::{self, Job},
+    recipes::{self, Recipe},
     service,
 };
 use adw::prelude::*;
@@ -14,7 +15,7 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Kind {
+pub enum Kind {
     Image,
     Video,
     Audio,
@@ -56,6 +57,45 @@ const LEVELS: &[Choice] = &[
     ("small", "Smallest File"),
 ];
 
+const SIZES: &[Choice] = &[
+    ("", "Keep the Size"),
+    ("2560", "Up to 2560 Pixels"),
+    ("1920", "Up to 1920 Pixels"),
+    ("1600", "Up to 1600 Pixels"),
+    ("1280", "Up to 1280 Pixels"),
+    ("800", "Up to 800 Pixels"),
+];
+
+pub fn label(target: &str) -> &'static str {
+    let lists = [IMAGES, VIDEOS, SOUNDS, OFFICE, TEXTS];
+    lists.into_iter().flatten().find(|c| c.0 == target).map_or("", |c| c.1.split(',').next().unwrap_or(c.1))
+}
+
+pub fn level_label(level: &str) -> &'static str {
+    LEVELS.iter().find(|c| c.0 == level).map_or("", |c| c.1)
+}
+
+/// The kind of all these files, if they are the same.
+pub fn common_kind(files: &[PathBuf]) -> Option<Kind> {
+    let first = kind(files.first()?)?;
+    files.iter().all(|f| kind(f) == Some(first)).then_some(first)
+}
+
+/// Jobs that turn `files` into something else with these options.
+pub fn plan(files: &[PathBuf], folder: Option<&Path>, mut args: Vec<String>, copy: bool) -> Vec<Job> {
+    if let Some(folder) = folder {
+        args.push(format!("--output-dir={}", folder.display()));
+    }
+    let job = |input: &PathBuf| Job {
+        input: input.clone(),
+        args: args.clone(),
+        temporary: folder.is_some(),
+        // Each result would replace the one before.
+        copy: copy && files.len() == 1,
+    };
+    files.iter().map(job).collect()
+}
+
 fn extension(file: &Path) -> String {
     let e = file.extension().unwrap_or_default().to_string_lossy().to_lowercase();
     match e.as_str() {
@@ -89,7 +129,7 @@ fn kind(file: &Path) -> Option<Kind> {
     }
 }
 
-fn choices(kind: Kind, files: &[PathBuf]) -> Vec<Choice> {
+pub fn choices(kind: Kind, files: &[PathBuf]) -> Vec<Choice> {
     let all = match kind {
         Kind::Image => IMAGES,
         Kind::Video => VIDEOS,
@@ -146,6 +186,8 @@ struct Form {
     level: adw::ComboRow,
     limit: adw::ExpanderRow,
     megabytes: adw::SpinRow,
+    resize: adw::ComboRow,
+    copy: adw::SwitchRow,
     strip: adw::SwitchRow,
     preview: gtk::Label,
     needs: adw::ActionRow,
@@ -168,6 +210,10 @@ impl Form {
         matches!(self.kind, Kind::Video | Kind::Audio | Kind::Pdf)
     }
 
+    fn can_resize(&self) -> bool {
+        self.kind == Kind::Image || self.is_movie() || self.target() == "gif"
+    }
+
     fn arguments(&self) -> Vec<String> {
         let mut args = vec![format!("--to={}", self.target())];
         if self.kind == Kind::Image {
@@ -181,6 +227,10 @@ impl Form {
                 args.push(format!("--fit={}", self.megabytes.value() as u32));
             }
         }
+        let size = SIZES[self.resize.selected() as usize].0;
+        if self.can_resize() && !size.is_empty() {
+            args.push(format!("--resize={size}"));
+        }
         args
     }
 
@@ -190,6 +240,7 @@ impl Form {
         let lossless = ["wav", "flac"].contains(&self.target());
         self.level.set_visible(self.has_level() && !lossless && !limited);
         self.limit.set_visible(self.is_movie());
+        self.resize.set_visible(self.can_resize());
         let missing = missing(self.kind, self.target(), &self.files);
         self.go.set_sensitive(missing.is_none());
         self.needs.set_visible(missing.is_some());
@@ -265,6 +316,51 @@ fn combo(title: &str, options: &[Choice], selected: usize) -> adw::ComboRow {
         .build()
 }
 
+fn recipe_row(recipe: &Recipe, single: bool) -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
+        .title(&recipe.name)
+        .subtitle(recipe.summary(single))
+        .use_markup(false)
+        .activatable(true)
+        .build();
+    row.add_suffix(&gtk::Image::from_icon_name("media-playback-start-symbolic"));
+    row
+}
+
+/// Saves the current settings under a name.
+fn ask_name(button: &gtk::Button, args: Vec<String>, copy: bool) {
+    let recipe = Recipe { name: String::new(), args, copy };
+    let entry = gtk::Entry::builder()
+        .placeholder_text("Name")
+        .activates_default(true)
+        .max_length(60)
+        .build();
+    let dialog = adw::AlertDialog::new(Some("Save as Recipe"), Some(&recipe.summary(true)));
+    dialog.set_extra_child(Some(&entry));
+    dialog.add_responses(&[("cancel", "Cancel"), ("save", "Save")]);
+    dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+    dialog.set_response_enabled("save", false);
+    dialog.set_default_response(Some("save"));
+    dialog.set_close_response("cancel");
+    let d = dialog.downgrade();
+    entry.connect_changed(move |entry| {
+        let Some(dialog) = d.upgrade() else { return };
+        let name = entry.text();
+        dialog.set_response_enabled("save", !name.trim().is_empty());
+        let label = if recipes::find(name.trim()).is_some() { "Replace" } else { "Save" };
+        dialog.set_response_label("save", label);
+    });
+    let (e, b) = (entry.clone(), button.downgrade());
+    dialog.connect_response(Some("save"), move |_, _| {
+        let saved = recipes::save(Recipe { name: e.text().trim().to_owned(), ..recipe.clone() });
+        if let Some(button) = b.upgrade() {
+            button.set_label(if saved { "Recipe Saved" } else { "Could Not Save" });
+        }
+    });
+    dialog.present(Some(button));
+    entry.grab_focus();
+}
+
 /// Asks what to do with `files`, then calls `begin`. Fails with a text for the user if nothing can
 /// be done with them.
 pub fn show(
@@ -279,7 +375,7 @@ pub fn show(
         return Err(format!("{} cannot be converted yet", name(odd)));
     }
     let kind = kind(first).ok_or("This type cannot be converted yet")?;
-    if files.iter().any(|f| self::kind(f) != Some(kind)) {
+    if common_kind(&files).is_none() {
         return Err("Drop files of different kinds separately".into());
     }
 
@@ -314,11 +410,19 @@ pub fn show(
     megabytes.set_value(10.0);
     limit.add_row(&megabytes);
     options.add(&limit);
+    let resize = combo("Resize", SIZES, 0);
+    options.add(&resize);
     let strip = adw::SwitchRow::builder()
         .title("Remove Location and Camera Details")
         .visible(kind == Kind::Image)
         .build();
     options.add(&strip);
+    let copy_result = adw::SwitchRow::builder()
+        .title("Copy the Result")
+        .subtitle("Ready to paste into another app")
+        .visible(files.len() == 1)
+        .build();
+    options.add(&copy_result);
     // With the command at hand, the user can install the program and simply try again.
     let copy = gtk::Button::builder()
         .icon_name("edit-copy-symbolic")
@@ -357,6 +461,12 @@ pub fn show(
         .halign(gtk::Align::Center)
         .css_classes(["pill", "suggested-action"])
         .build();
+    let keep = gtk::Button::builder()
+        .label("Save as Recipe…")
+        .tooltip_text("Use these settings again with one click")
+        .halign(gtk::Align::Center)
+        .css_classes(["pill"])
+        .build();
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(12)
@@ -365,10 +475,28 @@ pub fn show(
         .margin_start(12)
         .margin_end(12)
         .build();
+    let ready = recipes::fitting(&files);
+    let recipe_rows: Vec<_> = ready.iter().map(|r| recipe_row(r, files.len() == 1)).collect();
+    if !recipe_rows.is_empty() {
+        let group = adw::PreferencesGroup::builder().title("Recipes").build();
+        recipe_rows.iter().for_each(|row| group.add(row));
+        content.append(&group);
+        options.set_title("Or Choose");
+    }
     content.append(&options);
-    content.append(&preview);
-    content.append(&go);
     content.append(&place);
+    // Always in sight, however long the options are.
+    let buttons = gtk::Box::builder().spacing(12).halign(gtk::Align::Center).build();
+    buttons.append(&keep);
+    buttons.append(&go);
+    let bottom = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .margin_top(9)
+        .margin_bottom(9)
+        .build();
+    bottom.append(&preview);
+    bottom.append(&buttons);
     let scroll = gtk::ScrolledWindow::builder()
         .child(&content)
         .hscrollbar_policy(gtk::PolicyType::Never)
@@ -384,6 +512,8 @@ pub fn show(
     let view = adw::ToolbarView::new();
     view.add_top_bar(&header);
     view.set_content(Some(&scroll));
+    view.add_bottom_bar(&bottom);
+    view.set_bottom_bar_style(adw::ToolbarStyle::Raised);
     let dialog = adw::Dialog::builder()
         .title("Convert or Compress")
         .content_width(400)
@@ -402,6 +532,8 @@ pub fn show(
         level,
         limit,
         megabytes,
+        resize,
+        copy: copy_result,
         strip,
         preview,
         needs,
@@ -425,27 +557,34 @@ pub fn show(
     form.limit.connect_enable_expansion_notify(move |_| r());
     let r = refresh();
     form.strip.connect_active_notify(move |_| r());
+    let r = refresh();
+    form.resize.connect_selected_notify(move |_| r());
     form.refresh();
 
     let started = Rc::new(std::cell::Cell::new(false));
-    let (f, s, d) = (form.clone(), started.clone(), dialog.downgrade());
-    go.connect_clicked(move |_| {
-        // A second click while the dialog fades out must not start everything twice.
-        if s.replace(true) {
-            return;
-        }
-        let mut args = f.arguments();
-        if let Some(folder) = &f.folder {
-            args.push(format!("--output-dir={}", folder.display()));
-        }
-        let new = f.files.iter().map(|input| Job {
-            input: input.clone(),
-            args: args.clone(),
-            temporary: f.folder.is_some(),
-        });
-        begin(new.collect());
-        if let Some(d) = d.upgrade() {
-            d.close();
+    let start: Rc<dyn Fn(Vec<String>, bool)> = {
+        let (form, started, dialog) = (form.clone(), started.clone(), dialog.downgrade());
+        Rc::new(move |args, copy| {
+            // A second click while the dialog fades out must not start everything twice.
+            if started.replace(true) {
+                return;
+            }
+            begin(plan(&form.files, form.folder.as_deref(), args, copy));
+            if let Some(dialog) = dialog.upgrade() {
+                dialog.close();
+            }
+        })
+    };
+    for (row, recipe) in recipe_rows.into_iter().zip(ready) {
+        let start = start.clone();
+        row.connect_activated(move |_| start(recipe.args.clone(), recipe.copy));
+    }
+    let f = form.clone();
+    go.connect_clicked(move |_| start(f.arguments(), f.copy.is_active()));
+    let f = Rc::downgrade(&form);
+    keep.connect_clicked(move |button| {
+        if let Some(form) = f.upgrade() {
+            ask_name(button, form.arguments(), form.copy.is_active());
         }
     });
     dialog.connect_closed(move |_| {

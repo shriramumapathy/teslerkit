@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="dev.teslerkit.convert" path="/dev/teslerkit/convert/">
+    <key name="recipes" type="a(sasb)">
+      <default>[('Small Web Picture', ['--to=webp', '--quality=80', '--resize=1600'], true), ('Video for Email', ['--to=mp4', '--fit=10'], true)]</default>
+      <summary>Saved conversions: name, options for teslerkit-convert, copy the result</summary>
+    </key>
+  </schema>
+</schemalist>

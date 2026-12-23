@@ -75,6 +75,9 @@ background removal for the camera.
 - The original is never changed. Results go next to it with a new name.
 - Every job shows progress and can be cancelled. A cancelled job leaves no partial file.
 - If a "compressed" file comes out larger, it is discarded and the user is told.
+- A recipe (v2) is a name, a list of `teslerkit-convert` options and whether to copy the result. It
+  is offered only for files it fits. Copying works for one file at a time, because each result would
+  replace the one before.
 - Document tools are large, so they are optional: Pandoc, LibreOffice and Ghostscript. If one is
   missing, the dialog names it and offers the command that installs it.
 - Documents must not go online. Pandoc fetches linked pictures, so it gets a proxy that does not

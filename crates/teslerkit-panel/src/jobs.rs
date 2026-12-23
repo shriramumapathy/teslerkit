@@ -13,6 +13,8 @@ pub struct Job {
     pub args: Vec<String>,
     /// A copy of a clipboard picture, deleted afterwards
     pub temporary: bool,
+    /// Put the result on the clipboard
+    pub copy: bool,
 }
 
 struct Active {
@@ -203,9 +205,12 @@ async fn run(active: &Rc<Active>) -> Result<String, String> {
     }
     let path = PathBuf::from(last.strip_prefix("saved ").ok_or("nothing was saved")?);
     let after = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-    let _ = service::send("AddFile", Some((path.to_string_lossy().as_ref(), "Converted").to_variant()));
+    let id = service::add_file(&path.to_string_lossy(), "Converted");
+    let copied = active.job.copy
+        && id.is_some_and(|id| service::send("Activate", Some((id, false).to_variant())).is_ok());
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    Ok(format!("{name} saved, {}", compare(before, after)))
+    let done = if copied { "saved and copied" } else { "saved" };
+    Ok(format!("{name} {done}, {}", compare(before, after)))
 }
 
 async fn last_line(stream: Option<gio::InputStream>, mut each: impl FnMut(&str)) -> String {

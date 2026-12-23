@@ -37,6 +37,11 @@ pub fn send(method: &str, args: Option<glib::Variant>) -> Result<(), glib::Error
     invoke(DAEMON, method, args).map(|_| ())
 }
 
+/// Lists a file in the history and returns its id.
+pub fn add_file(path: &str, label: &str) -> Option<i64> {
+    invoke(DAEMON, "AddFile", Some((path, label).to_variant())).ok()?.child_value(0).get()
+}
+
 pub fn list(query: &str, limit: u32) -> Result<Vec<Row>, glib::Error> {
     let reply = invoke(DAEMON, "List", Some((query, limit).to_variant()))?;
     Ok(reply.child_value(0).get().unwrap_or_default())

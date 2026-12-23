@@ -1,5 +1,9 @@
 //! The preferences dialog. Every change applies at once.
-use crate::{row::app_name, service};
+use crate::{
+    recipes::{self, Recipe},
+    row::app_name,
+    service,
+};
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
@@ -94,6 +98,30 @@ fn excluded_row(group: &adw::PreferencesGroup, app: &str) -> adw::ActionRow {
     row
 }
 
+fn recipe_row(group: &adw::PreferencesGroup, recipe: &Recipe) -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
+        .title(&recipe.name)
+        .subtitle(recipe.summary(true))
+        .use_markup(false)
+        .build();
+    let remove = gtk::Button::builder()
+        .icon_name("user-trash-symbolic")
+        .tooltip_text("Delete recipe")
+        .valign(gtk::Align::Center)
+        .css_classes(["flat"])
+        .build();
+    let (group, weak, name) = (group.downgrade(), row.downgrade(), recipe.name.clone());
+    remove.connect_clicked(move |_| {
+        if recipes::remove(&name) {
+            if let (Some(group), Some(row)) = (group.upgrade(), weak.upgrade()) {
+                group.remove(&row);
+            }
+        }
+    });
+    row.add_suffix(&remove);
+    row
+}
+
 pub fn show(parent: &impl IsA<gtk::Widget>) {
     let Ok(current) = service::settings() else { return };
     let general = adw::PreferencesGroup::new();
@@ -118,8 +146,17 @@ pub fn show(parent: &impl IsA<gtk::Widget>) {
         excluded.add(&excluded_row(&excluded, app));
     }
 
+    let saved = adw::PreferencesGroup::builder()
+        .title("Recipes")
+        .description("Conversions you can run with one click. Save new ones when you convert a file.")
+        .build();
+    for recipe in recipes::all() {
+        saved.add(&recipe_row(&saved, &recipe));
+    }
+
     let page = adw::PreferencesPage::new();
     page.add(&general);
+    page.add(&saved);
     page.add(&excluded);
     let dialog = adw::PreferencesDialog::builder().title("Preferences").build();
     dialog.add(&page);

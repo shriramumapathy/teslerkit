@@ -13,7 +13,7 @@ Download the `.deb` from [Releases](https://github.com/shriramumapathy/teslerkit
 run this in the folder where you saved it:
 
 ```bash
-sudo apt install ./teslerkit_0.5.0_amd64.deb
+sudo apt install ./teslerkit_0.6.0_amd64.deb
 ```
 
 Log out and back in. Open **TeslerKit** from your apps and press **Turn On**. After an update, log out
@@ -77,6 +77,14 @@ teslerkit-synctest --seconds 600 --period 3
 15. Close the panel during a long job. It carries on and tells you when it is done.
 16. Try files from your phone, such as HEIC photos and MOV videos.
 17. Drop a Word file and make it a PDF. Drop a PDF and make it smaller.
+18. Open the ⋮ menu next to a picture and choose **Recipes**, then **Small Web Picture**. Paste the
+    result into a chat or an email.
+
+## Recipes
+
+A recipe is a saved conversion, such as "WebP, up to 1600 pixels, copied". Set up a conversion once,
+press **Save as Recipe…**, and run it from then on from an item's ⋮ menu or by dropping a file on
+the panel. Two are there from the start. Delete them in Preferences.
 
 ## Documents
 

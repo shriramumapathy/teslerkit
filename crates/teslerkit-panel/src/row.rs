@@ -1,5 +1,8 @@
 //! One line of the history. Rows are recycled, so everything is set again in `bind`.
-use crate::service::{self, Row};
+use crate::{
+    recipes,
+    service::{self, Row},
+};
 use gtk::{gdk, gdk_pixbuf, gio, glib, prelude::*};
 use std::{cell::Cell, rc::Rc};
 
@@ -104,9 +107,14 @@ impl RowView {
             true => age,
             false => format!("{} · {age}", app_name(app)),
         });
-        self.menu.set_menu_model(Some(&menu(*id, mime, app, *pinned)));
+        // Built when opened, so it always lists the current recipes.
+        let (id, mime, preview, app, pinned) =
+            (*id, mime.clone(), preview.clone(), app.clone(), *pinned);
+        self.menu.set_create_popup_func(move |button| {
+            button.set_menu_model(Some(&menu(id, &mime, &preview, &app, pinned)));
+        });
         if is_image {
-            self.load_thumbnail(*id);
+            self.load_thumbnail(id);
         }
     }
 
@@ -148,7 +156,7 @@ fn decode(bytes: &glib::Bytes) -> Option<Thumbnail> {
     })
 }
 
-fn menu(id: i64, mime: &str, app: &str, pinned: bool) -> gio::Menu {
+fn menu(id: i64, mime: &str, name: &str, app: &str, pinned: bool) -> gio::Menu {
     let entry = |label: &str, action: &str, target: glib::Variant| {
         let item = gio::MenuItem::new(Some(label), None);
         item.set_action_and_target_value(Some(action), Some(&target));
@@ -165,6 +173,15 @@ fn menu(id: i64, mime: &str, app: &str, pinned: bool) -> gio::Menu {
     if is_file || mime.starts_with("image/") {
         let tools = gio::Menu::new();
         tools.append_item(&entry("Convert or Compress…", "win.convert", id.to_variant()));
+        // The name says what kind of file it is; copied pictures have none.
+        let file = if is_file { name.into() } else { mime.replace("image/", "picture.").into() };
+        let ready = gio::Menu::new();
+        for recipe in recipes::fitting(&[file]) {
+            ready.append_item(&entry(&recipe.name, "win.recipe", (id, &recipe.name).to_variant()));
+        }
+        if ready.n_items() > 0 {
+            tools.append_submenu(Some("Recipes"), &ready);
+        }
         main.append_section(None, &tools);
     }
     main.append_item(&entry("Paste", "win.item-paste", id.to_variant()));

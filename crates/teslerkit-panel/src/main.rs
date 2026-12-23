@@ -3,6 +3,7 @@ mod capture;
 mod convert;
 mod jobs;
 mod prefs;
+mod recipes;
 mod row;
 mod service;
 
@@ -275,6 +276,31 @@ impl Ui {
         }
     }
 
+    /// Runs a saved recipe on an item, without asking anything.
+    fn run_recipe(self: &Rc<Self>, id: i64, name: &str) {
+        let Some(recipe) = recipes::find(name) else { return };
+        let row = (0..self.store.n_items()).filter_map(|i| self.row_at(i)).find(|r| r.0 == id);
+        let Some(row) = row else { return };
+        let (file, folder) = if row.1 == service::FILE {
+            let file = capture::file(id).filter(|f| f.query_exists(gio::Cancellable::NONE));
+            let Some(path) = file.and_then(|f| f.path()) else {
+                self.toast("This file was moved or deleted");
+                return;
+            };
+            (path, None)
+        } else {
+            match convert::save_image(id, &row.1) {
+                Ok((file, folder)) => (file, Some(folder)),
+                Err(e) => {
+                    self.toast(&format!("Could not open this picture: {e}"));
+                    return;
+                }
+            }
+        };
+        jobs::add(convert::plan(&[file], folder.as_deref(), recipe.args, recipe.copy));
+        self.show_jobs();
+    }
+
     fn choose_files(self: &Rc<Self>) {
         let ui = Rc::downgrade(self);
         let dialog = gtk::FileDialog::builder().title("Choose Files to Convert").build();
@@ -317,6 +343,10 @@ impl Ui {
         add("file-open", Some("x"), |ui, t| ui.open_file(id(t), false));
         add("file-show", Some("x"), |ui, t| ui.open_file(id(t), true));
         add("convert", Some("x"), |ui, t| ui.convert_item(id(t)));
+        add("recipe", Some("(xs)"), |ui, t| {
+            let (id, name): (i64, String) = t.and_then(|t| t.get()).unwrap_or_default();
+            ui.run_recipe(id, &name);
+        });
         add("choose-files", None, |ui, _| ui.choose_files());
         add("screenshot", None, |ui, _| ui.start_capture(&["--screenshot".into()]));
         add("record", None, |ui, _| ui.record_or_stop());

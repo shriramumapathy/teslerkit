@@ -207,3 +207,22 @@ fn cancelling_leaves_nothing() {
     assert_eq!(d.names(), ["long.mp4"]);
     assert!(!std::env::temp_dir().join(format!("teslerkit-convert-{}", job.id())).exists());
 }
+
+#[test]
+fn resizing_keeps_the_shape_and_never_enlarges() {
+    let dir = Dir::new("resize");
+    let (wide, tall) = (dir.0.join("wide.png"), dir.0.join("tall.png"));
+    make(&wide, "-f lavfi -i testsrc2=size=1200x600 -frames:v 1 -update 1");
+    make(&tall, "-f lavfi -i testsrc2=size=300x900 -frames:v 1 -update 1");
+    let size = |file: &Path, args: &str| probe(&saved(&convert(file, args)));
+    assert!(size(&wide, "--to webp --resize 400").contains(",400,200,"));
+    assert!(size(&tall, "--to jpg --resize 300").contains(",100,300,"));
+    assert!(size(&tall, "--to jpg --resize 5000").contains(",300,900,"));
+    let clip = dir.0.join("clip.mp4");
+    make(&clip, CLIP);
+    // "original" would otherwise copy the video untouched.
+    assert!(size(&clip, "--to mkv --level original --resize 160").contains("h264,160,120,"));
+    assert!(size(&clip, "--to webm --resize 160 --fit 1").contains("vp9,160,120,"));
+    assert!(size(&clip, "--to gif --resize 160").contains("gif,160,"));
+    assert!(size(&clip, "--to mp4 --resize 4000").contains("h264,320,240,"));
+}

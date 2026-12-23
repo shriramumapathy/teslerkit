@@ -198,8 +198,21 @@ fn scale(side: u32) -> String {
     )
 }
 
+/// A filter that keeps the longest side at or below `resize`.
+fn longest(resize: Option<u32>) -> String {
+    resize.map_or(String::new(), |r| {
+        format!("scale='if(gt(iw,ih),min(iw,{r}),-2)':'if(gt(iw,ih),-2,min(ih,{r}))':flags=lanczos,")
+    })
+}
+
 /// FFmpeg output arguments. `pass` is 1 or 2 when encoding to a size limit.
-pub fn ffmpeg_args(format: Format, level: Level, info: &Info, fit: Option<(Budget, u8)>) -> Result<Vec<String>> {
+pub fn ffmpeg_args(
+    format: Format,
+    level: Level,
+    info: &Info,
+    resize: Option<u32>,
+    fit: Option<(Budget, u8)>,
+) -> Result<Vec<String>> {
     let mut a: Vec<String> = Vec::new();
     let mut add = |args: &[&str]| a.extend(strings(args));
 
@@ -236,8 +249,9 @@ pub fn ffmpeg_args(format: Format, level: Level, info: &Info, fit: Option<(Budge
         add(&[
             "-vf",
             &format!(
-                "fps={fps},scale='min(iw,{width})':-1:flags=lanczos,split[a][b];\
-                 [a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:diff_mode=rectangle"
+                "{}fps={fps},scale='min(iw,{width})':-1:flags=lanczos,split[a][b];\
+                 [a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:diff_mode=rectangle",
+                longest(resize)
             ),
             "-loop",
             "0",
@@ -249,8 +263,8 @@ pub fn ffmpeg_args(format: Format, level: Level, info: &Info, fit: Option<(Budge
     let fits = |codec: &str, list: &[&str]| {
         fit.is_none() && level == Level::Original && (format == Format::Mkv || list.contains(&codec))
     };
-    let copy_video =
-        fits(video, if webm { &["vp8", "vp9", "av1"] } else { &["h264", "hevc", "av1"] });
+    let copy_video = resize.is_none()
+        && fits(video, if webm { &["vp8", "vp9", "av1"] } else { &["h264", "hevc", "av1"] });
     if copy_video {
         add(&["-c:v", "copy"]);
         if format == Format::Mp4 && video == "hevc" {
@@ -259,7 +273,7 @@ pub fn ffmpeg_args(format: Format, level: Level, info: &Info, fit: Option<(Budge
     } else {
         let side = fit.map_or(u32::MAX / 4, |f| f.0.height);
         // Both passes must drop and repeat the same frames. If they disagree, FFmpeg 6.1 hangs.
-        add(&["-vf", &scale(side), "-pix_fmt", "yuv420p", "-fps_mode", "vfr"]);
+        add(&["-vf", &(longest(resize) + &scale(side)), "-pix_fmt", "yuv420p", "-fps_mode", "vfr"]);
         if webm {
             add(&["-c:v", "libvpx-vp9", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4"]);
         } else {
@@ -353,7 +367,7 @@ mod tests {
 
     #[test]
     fn copies_streams_only_when_they_fit() {
-        let args = |f, l, i: &Info| ffmpeg_args(f, l, i, None).unwrap().join(" ");
+        let args = |f, l, i: &Info| ffmpeg_args(f, l, i, None, None).unwrap().join(" ");
         let phone = info("h264", Some("aac"));
         assert!(args(Format::Mp4, Level::Original, &phone).contains("-c:v copy"));
         assert!(args(Format::Mp4, Level::Balanced, &phone).contains("libx264"));
