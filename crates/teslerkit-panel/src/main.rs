@@ -72,10 +72,11 @@ impl Ui {
         } else if query.is_empty() {
             self.empty.set_icon_name(Some("edit-paste-symbolic"));
             self.empty.set_title("Nothing Copied Yet");
-            self.empty.set_description(Some(&format!(
-                "Copy something, then press {} from any app.",
-                prefs::shortcut_label()
-            )));
+            // Before it is turned on, some desktops have no shortcut yet.
+            let hint = service::shortcut().map(|_| {
+                format!("Copy something, then press {} from any app.", prefs::shortcut_label())
+            });
+            self.empty.set_description(hint.as_deref());
         } else {
             self.empty.set_icon_name(Some("edit-find-symbolic"));
             self.empty.set_title("No Matches");
@@ -128,11 +129,25 @@ impl Ui {
             Adapter::Off => ("TeslerKit is not watching the clipboard yet", Some("Turn On")),
             Adapter::NeedsLogin => ("Log out and back in to finish installing TeslerKit", None),
             Adapter::NeedsWayland => ("Log out and choose Plasma (Wayland) to use TeslerKit", None),
-            Adapter::Unsupported => ("TeslerKit needs GNOME or KDE Plasma for now", None),
+            Adapter::Unsupported => ("TeslerKit needs GNOME, KDE Plasma, Sway or Hyprland", None),
         };
         self.setup.set_title(text);
         self.setup.set_button_label(button);
         self.setup.set_revealed(true);
+    }
+
+    fn explain_login(&self) {
+        let Some((file, line)) = service::login_line() else { return };
+        let dialog = adw::AlertDialog::new(
+            Some("TeslerKit Is On"),
+            Some(&format!("To start it at every login, add this line to {file}:\n\n{line}")),
+        );
+        dialog.add_responses(&[("close", "Close"), ("copy", "Copy Line")]);
+        dialog.set_response_appearance("copy", adw::ResponseAppearance::Suggested);
+        dialog.set_close_response("close");
+        let clipboard = self.window.clipboard();
+        dialog.connect_response(Some("copy"), move |_, _| clipboard.set_text(line));
+        dialog.present(Some(&self.window));
     }
 
     fn confirm_clear(self: &Rc<Self>) {
@@ -522,8 +537,10 @@ fn build(app: &adw::Application) -> Rc<Ui> {
     });
     let u = ui.clone();
     setup.connect_button_clicked(move |_| {
-        service::enable_adapter();
-        // The shell needs a moment to load it.
+        if service::enable_adapter() {
+            u.explain_login();
+        }
+        // The desktop needs a moment to load it.
         let u = u.clone();
         glib::timeout_add_local_once(std::time::Duration::from_millis(700), move || u.check_setup());
     });

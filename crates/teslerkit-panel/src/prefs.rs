@@ -9,8 +9,8 @@ use gtk::{gdk, glib};
 
 fn accelerator_label(accelerator: &str) -> String {
     match gtk::accelerator_parse(accelerator) {
-        Some((key, mods)) => gtk::accelerator_get_label(key, mods).into(),
-        None => "Not set".into(),
+        Some((key, mods)) if !accelerator.is_empty() => gtk::accelerator_get_label(key, mods).into(),
+        _ => "Not set".into(),
     }
 }
 
@@ -63,7 +63,10 @@ fn shortcut_row() -> adw::ActionRow {
             | gdk::ModifierType::ALT_MASK
             | gdk::ModifierType::SUPER_MASK;
         if mods.intersects(strong) {
-            service::set_shortcut(&gtk::accelerator_name(key.to_lower(), mods));
+            if !service::set_shortcut(&gtk::accelerator_name(key.to_lower(), mods)) {
+                b.set_label("Already in use");
+                return glib::Propagation::Stop;
+            }
         } else if key != gdk::Key::Escape {
             b.set_label("Add Ctrl, Alt or Super");
             return glib::Propagation::Stop;

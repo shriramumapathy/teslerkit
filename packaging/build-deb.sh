@@ -59,9 +59,9 @@ Conflicts: satchel
 Replaces: satchel
 Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: $libs, python3, gnome-shell (>= 46) | kwin-wayland (>= 4:5.27), gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav, ffmpeg, libvips-tools (>= 8.15), libheif-plugin-aomenc, libheif-plugin-libde265
+Depends: $libs, python3, gnome-shell (>= 46) | kwin-wayland (>= 4:5.27) | sway (>= 1.9) | hyprland, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav, ffmpeg, libvips-tools (>= 8.15), libheif-plugin-aomenc, libheif-plugin-libde265
 Suggests: pandoc, libreoffice
-Recommends: ghostscript, python3-gi, python3-gi-cairo, gir1.2-gtk-4.0, gir1.2-gstreamer-1.0, xdg-desktop-portal-gnome | xdg-desktop-portal-kde
+Recommends: ghostscript, python3-gi, python3-gi-cairo, gir1.2-gtk-4.0, gir1.2-gstreamer-1.0, xdg-desktop-portal-gnome | xdg-desktop-portal-kde | xdg-desktop-portal-wlr | xdg-desktop-portal-hyprland
 Description: clipboard history, screen recorder and file converter (prototype)
  Searchable clipboard history in a floating panel, screen recording with a
  camera bubble, and offline conversion of pictures, video, sound and documents.

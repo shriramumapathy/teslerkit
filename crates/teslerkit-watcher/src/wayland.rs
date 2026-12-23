@@ -21,7 +21,15 @@ use wayland_client::{
     protocol::{wl_keyboard, wl_registry, wl_seat},
     Connection, Dispatch, Proxy, QueueHandle, WEnum,
 };
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
+    zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1 as VirtualKeyboards,
+    zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1 as VirtualKeyboard,
+};
 use wayland_protocols_plasma::fake_input::client::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
+use wayland_protocols_wlr::foreign_toplevel::v1::client::{
+    zwlr_foreign_toplevel_handle_v1::{self as window, ZwlrForeignToplevelHandleV1 as Window},
+    zwlr_foreign_toplevel_manager_v1::{self as windows, ZwlrForeignToplevelManagerV1 as Windows},
+};
 use wayland_protocols_wlr::data_control::v1::client::{
     zwlr_data_control_device_v1::{self as device, ZwlrDataControlDeviceV1 as Device},
     zwlr_data_control_manager_v1::ZwlrDataControlManagerV1 as Manager,
@@ -44,13 +52,26 @@ pub enum Order {
 
 /// Takes the type, the app it came from, and the content.
 pub type Store = Arc<dyn Fn(String, String, Vec<u8>) + Send + Sync>;
-/// The app in front, as KWin last reported it.
+/// The app in front, as the desktop last reported it.
 pub type Front = Arc<Mutex<String>>;
 
 type Types = Mutex<Vec<String>>;
 struct Content {
     mime: String,
     data: Arc<Vec<u8>>,
+}
+
+/// How keys are pressed. KDE has its own protocol; Sway and Hyprland share another one.
+enum Input {
+    Kde(OrgKdeKwinFakeInput),
+    Virtual(VirtualKeyboard),
+}
+
+/// What is known of a window. Changes are collected until the desktop says they are complete.
+#[derive(Default)]
+struct WindowState {
+    app: String,
+    active: bool,
 }
 
 struct State {
@@ -71,11 +92,26 @@ pub fn run(store: Store, front: Front, orders: Receiver<Order>, mut wake: UnixSt
     let seat: wl_seat::WlSeat = globals.bind(&qh, 1..=5, ()).context("no input seat")?;
     let manager: Manager =
         globals.bind(&qh, 1..=2, ()).context("this desktop does not let apps watch the clipboard")?;
-    let input: Option<OrgKdeKwinFakeInput> = globals.bind(&qh, 4..=4, ()).ok();
-    match &input {
-        Some(i) => i.authenticate("TeslerKit".into(), "Paste the item you picked".into()),
-        None => eprintln!("Pasting is not available, so items are only copied"),
+    let input = match globals.bind::<OrgKdeKwinFakeInput, _, _>(&qh, 4..=4, ()) {
+        Ok(fake) => {
+            fake.authenticate("TeslerKit".into(), "Paste the item you picked".into());
+            Some(Input::Kde(fake))
+        }
+        Err(_) => match globals.bind::<VirtualKeyboards, _, _>(&qh, 1..=1, ()) {
+            // Made once and kept: apps miss the first keys of a keyboard that has just appeared.
+            Ok(all) => {
+                let keyboard = all.create_virtual_keyboard(&seat, &qh, ());
+                set_layout(&keyboard)?;
+                Some(Input::Virtual(keyboard))
+            }
+            Err(_) => None,
+        },
+    };
+    if input.is_none() {
+        eprintln!("Pasting is not available, so items are only copied");
     }
+    // KWin does not offer this; its script reports the app in front instead.
+    let _windows: Option<Windows> = globals.bind(&qh, 1..=3, ()).ok();
     let mut state = State {
         filter: Filter::default(),
         store,
@@ -108,8 +144,10 @@ pub fn run(store: Store, front: Front, orders: Receiver<Order>, mut wake: UnixSt
                     }
                 }
                 Order::Paste { terminal } => {
-                    if let Some(input) = &input {
-                        press(input, state.key_v, terminal);
+                    match &input {
+                        Some(Input::Kde(fake)) => press(fake, state.key_v, terminal),
+                        Some(Input::Virtual(keyboard)) => press_virtual(keyboard, terminal),
+                        None => {}
                     }
                 }
             }
@@ -157,6 +195,36 @@ fn press(input: &OrgKdeKwinFakeInput, v: u32, terminal: bool) {
     keys.iter().rev().for_each(|k| input.keyboard_key(*k, 0));
 }
 
+/// This keyboard brings its own layout, so V is always in the same place.
+fn set_layout(keyboard: &VirtualKeyboard) -> Result<()> {
+    let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+    let keymap = xkb::Keymap::new_from_names(&context, "", "", "us", "", None, 0)
+        .context("no US keyboard layout")?
+        .get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
+    let file = rustix::fs::memfd_create("keymap", rustix::fs::MemfdFlags::CLOEXEC)?;
+    let mut file = File::from(file);
+    file.write_all(keymap.as_bytes())?;
+    file.write_all(&[0])?;
+    keyboard.keymap(1, file.as_fd(), keymap.len() as u32 + 1);
+    Ok(())
+}
+
+fn press_virtual(keyboard: &VirtualKeyboard, terminal: bool) {
+    let (shift, control) = (1, 4);
+    let held = if terminal { control | shift } else { control };
+    let mut keys = vec![KEY_LEFTCTRL];
+    if terminal {
+        keys.push(KEY_LEFTSHIFT);
+    }
+    keys.iter().for_each(|k| keyboard.key(0, *k, 1));
+    // Unlike with a real keyboard, the desktop does not work these out itself.
+    keyboard.modifiers(held, 0, 0, 0);
+    keyboard.key(1, KEY_V, 1);
+    keyboard.key(2, KEY_V, 0);
+    keys.iter().rev().for_each(|k| keyboard.key(3, *k, 0));
+    keyboard.modifiers(0, 0, 0, 0);
+}
+
 /// Where V is on the user's keyboard layout; not all of them have it in the same place.
 fn find_v(keymap: &str) -> Option<u32> {
     let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
@@ -194,6 +262,14 @@ fn read_all(from: OwnedFd) -> Option<Vec<u8>> {
 }
 
 impl State {
+    /// The app is no longer in front. Another may have taken its place already.
+    fn leave(&self, app: &str) {
+        let mut front = self.front.lock().unwrap();
+        if *front == app {
+            front.clear();
+        }
+    }
+
     fn selection(&mut self, offer: Option<Offer>) {
         if let Some(old) = std::mem::replace(&mut self.offer, offer) {
             old.destroy();
@@ -230,6 +306,36 @@ impl Dispatch<Device, ()> for State {
         }
     }
     event_created_child!(State, Device, [device::EVT_DATA_OFFER_OPCODE => (Offer, Types::default())]);
+}
+
+impl Dispatch<Windows, ()> for State {
+    fn event(_: &mut Self, _: &Windows, _: windows::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    event_created_child!(State, Windows, [windows::EVT_TOPLEVEL_OPCODE => (Window, Mutex::default())]);
+}
+
+impl Dispatch<Window, Mutex<WindowState>> for State {
+    fn event(s: &mut Self, w: &Window, event: window::Event, known: &Mutex<WindowState>, _: &Connection, _: &QueueHandle<Self>) {
+        let mut known = known.lock().unwrap();
+        match event {
+            window::Event::AppId { app_id } => known.app = app_id,
+            window::Event::State { state } => {
+                let activated = window::State::Activated as u32;
+                let active = state.chunks_exact(4).any(|c| c == activated.to_ne_bytes());
+                if known.active && !active {
+                    s.leave(&known.app);
+                }
+                known.active = active;
+            }
+            window::Event::Done if known.active => *s.front.lock().unwrap() = known.app.clone(),
+            window::Event::Closed => {
+                if known.active {
+                    s.leave(&known.app);
+                }
+                w.destroy();
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Dispatch<Offer, Types> for State {
@@ -282,6 +388,12 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
 }
 impl Dispatch<Manager, ()> for State {
     fn event(_: &mut Self, _: &Manager, _: <Manager as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<VirtualKeyboards, ()> for State {
+    fn event(_: &mut Self, _: &VirtualKeyboards, _: <VirtualKeyboards as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<VirtualKeyboard, ()> for State {
+    fn event(_: &mut Self, _: &VirtualKeyboard, _: <VirtualKeyboard as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 impl Dispatch<OrgKdeKwinFakeInput, ()> for State {
     fn event(_: &mut Self, _: &OrgKdeKwinFakeInput, _: <OrgKdeKwinFakeInput as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}

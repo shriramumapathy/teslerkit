@@ -3,6 +3,7 @@ mod desktop;
 mod pipeline;
 mod portal;
 
+use ashpd::desktop::ResponseError;
 use anyhow::{bail, Context, Result};
 use clap::Parser;
 use desktop::StopFlag;
@@ -137,10 +138,33 @@ fn sentence(text: &str) -> String {
     chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
+/// Sway leaves screenshots in the folder for temporary files, always under the same name.
+fn keep_screenshot(file: PathBuf, temporary: &Path, pictures: &Path) -> Result<PathBuf> {
+    if !file.starts_with(temporary) || file.starts_with(pictures) {
+        return Ok(file);
+    }
+    fs::create_dir_all(pictures)?;
+    let now = glib::DateTime::now_local()?.format("%Y-%m-%d %H-%M-%S")?;
+    let extension = file.extension().unwrap_or_default().to_string_lossy();
+    let mut target = pictures.join(format!("Screenshot {now}.{extension}"));
+    let mut number = 2;
+    while target.exists() {
+        target = pictures.join(format!("Screenshot {now} ({number}).{extension}"));
+        number += 1;
+    }
+    // Not renamed, because it is often on another disk.
+    fs::copy(&file, &target).with_context(|| format!("could not write {}", target.display()))?;
+    let _ = fs::remove_file(&file);
+    Ok(target)
+}
+
 async fn screenshot(bus: &zbus::Connection) -> Result<()> {
     // GNOME freezes the picture at once, so let the panel fade out first.
     tokio::time::sleep(Duration::from_millis(350)).await;
     let Some(file) = portal::screenshot().await? else { return Ok(()) };
+    let pictures = glib::user_special_dir(glib::UserDirectory::Pictures)
+        .unwrap_or_else(|| glib::home_dir().join("Pictures"));
+    let file = keep_screenshot(file, &std::env::temp_dir(), &pictures)?;
     println!("Saved {}", file.display());
     let data = fs::read(&file).with_context(|| format!("could not read {}", file.display()))?;
     desktop::add_image(bus, data).await
@@ -189,11 +213,15 @@ fn record(args: &Args, runtime: &tokio::runtime::Runtime, bus: &zbus::Connection
             println!("Choose what to share in the dialog.");
             let picked = runtime.block_on(portal::pick_screen());
             // Closing the dialog is a choice, not a problem to report.
-            if let Some(ashpd::Error::Response(_)) =
-                picked.as_ref().err().and_then(|e| e.downcast_ref())
-            {
-                println!("Cancelled.");
-                return Ok(());
+            match picked.as_ref().err().and_then(|e| e.downcast_ref()) {
+                Some(ashpd::Error::Response(ResponseError::Cancelled)) => {
+                    println!("Cancelled.");
+                    return Ok(());
+                }
+                Some(ashpd::Error::Response(ResponseError::Other)) => {
+                    bail!("your desktop did not share the screen")
+                }
+                _ => {}
             }
             let (screen, active) = picked?;
             runtime.spawn(portal::stop_when_closed(active, stop.clone()));
@@ -342,6 +370,25 @@ fn describe(msg: &gst::Message) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn temporary_screenshots_are_kept_under_their_own_names() {
+        let base = std::env::temp_dir().join(format!("teslerkit-shots-{}", std::process::id()));
+        let (temporary, pictures) = (base.join("tmp"), base.join("Pictures"));
+        fs::create_dir_all(&temporary).unwrap();
+        let mut kept = Vec::new();
+        for text in ["one", "two"] {
+            fs::write(temporary.join("out.png"), text).unwrap();
+            let file = keep_screenshot(temporary.join("out.png"), &temporary, &pictures).unwrap();
+            assert_eq!(fs::read_to_string(&file).unwrap(), text);
+            kept.push(file);
+        }
+        assert_ne!(kept[0], kept[1]);
+        assert!(!temporary.join("out.png").exists());
+        // One that the desktop has already saved stays where it is.
+        assert_eq!(keep_screenshot(kept[0].clone(), &temporary, &pictures).unwrap(), kept[0]);
+        fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn recovery_handles_only_our_unfinished_files() {

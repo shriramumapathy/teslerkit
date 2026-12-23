@@ -26,7 +26,7 @@ background removal for the camera.
 
 | | v1 | v2 |
 |---|---|---|
-| Desktops | GNOME on Wayland | KDE Plasma on Wayland (**built**, tested on 5.27 only), Hyprland, Sway, then X11 desktops |
+| Desktops | GNOME on Wayland | KDE Plasma on Wayland (**built**, tested on 5.27 only), Sway and Hyprland (**built**; Hyprland not yet run), then X11 desktops |
 | Distros | Ubuntu 24.04 and newer | Any, through Flathub, AUR and an RPM repo |
 | Processors | x86-64 | ARM64 |
 
@@ -55,8 +55,8 @@ background removal for the camera.
 - Finished captures are saved to Pictures or Videos and listed in the history. Deleting a
   recording asks whether to move the file to the trash too. Deleting a screenshot only removes it
   from the history; the file stays in Pictures.
-- A red indicator with a stop button is visible for the whole recording. Not on KDE yet, where the
-  panel has the stop button.
+- A red indicator with a stop button is visible for the whole recording. Only on GNOME so far.
+  Elsewhere the panel has the stop button.
 - Losing a device mid-recording ends the recording and keeps everything up to that point.
 - A crash or power cut must not lose the recording: v1 writes MKV and repackages it as MP4 when
   it ends.
@@ -104,7 +104,7 @@ background removal for the camera.
 | Part | Built with | Lifetime |
 |---|---|---|
 | `extension/` | GJS | With the shell. Kept small, since a fault here affects the desktop |
-| `teslerkit-watcher` | Rust, Wayland, zbus | With the KDE session. The extension's place on KDE |
+| `teslerkit-watcher` | Rust, Wayland, zbus | With the session. The extension's place on KDE, Sway and Hyprland |
 | `teslerkit-daemon` | Rust, zbus, SQLite. No GTK | Always |
 | `teslerkit-panel` | Rust, GTK4, libadwaita | Opened by the hotkey, exits when closed |
 | `teslerkit-record` | Rust, GStreamer, PipeWire | One per recording |
@@ -140,6 +140,28 @@ background removal for the camera.
 - Headless KWin 5.27 delivers a black picture for a whole screen, and crashes if the pointer moves
   meanwhile. Recording a window works there. **Whole-screen recording on KDE has yet to be tried on
   a real screen.**
+
+### The Sway and Hyprland adapter
+
+The same program, with other means for three of the jobs. It never changes the user's config files.
+
+| Job | How |
+|---|---|
+| Hotkey, floating panel | Commands through the desktop's control socket, repeated after each config reload |
+| Know the app in front | Wayland `wlr-foreign-toplevel-management` |
+| Paste | Wayland `virtual-keyboard`, with its own US layout |
+
+- Super+Shift+C reloads the config in Sway's default setup. Keys the user has bound are never
+  taken: the first free one of Super+Shift+C, Super+Shift+V and Super+Alt+C is used. Sway only
+  reports its main config file, so keys bound in included files are not noticed.
+- Sway splits commands at commas, also inside `for_window`. The rest then applies to whichever
+  window is in front. Send one effect at a time.
+- The virtual keyboard is made once and kept. Apps miss the first keys of a new one, and when one
+  goes away, Sway 1.9 makes `slurp` crash until a real key is pressed.
+- Hyprland takes Lua (`eval`) since its config moved to Lua, and `keyword` before that. Both are tried.
+- Sway's portal saves every screenshot as `/tmp/out.png`, so it is moved to Pictures.
+- Headless Sway without a graphics card cannot share its screen. **Recording on Sway, and everything
+  on Hyprland, has yet to be tried on a real computer.**
 
 ### D-Bus interface `dev.teslerkit.Daemon1`
 

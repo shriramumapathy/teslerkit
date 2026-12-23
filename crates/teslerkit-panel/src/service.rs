@@ -1,5 +1,6 @@
 //! Everything the panel asks of other processes.
 use gtk::{gio, glib, glib::translate::FromGlib, prelude::*};
+use std::{os::unix::process::CommandExt, process::Command};
 
 pub const EXTENSION: &str = "teslerkit@teslerkit.dev";
 
@@ -100,7 +101,7 @@ pub fn on_changed(f: impl Fn() + 'static) -> Option<gio::SignalSubscription> {
 }
 
 /// Whether the part that connects to the desktop is at work: an extension on GNOME, a small
-/// background program on KDE.
+/// background program elsewhere.
 #[derive(Debug, PartialEq)]
 pub enum Adapter {
     Active,
@@ -114,17 +115,45 @@ pub enum Adapter {
     Unsupported,
 }
 
-pub fn is_kde() -> bool {
-    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').any(|d| d == "KDE"))
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Desktop {
+    /// Also stands for desktops that are not supported
+    Gnome,
+    Kde,
+    Sway,
+    Hyprland,
+}
+
+pub fn desktop() -> Desktop {
+    let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    let names = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_lowercase();
+    for name in names.split(':') {
+        match name {
+            "gnome" => return Desktop::Gnome,
+            "kde" => return Desktop::Kde,
+            "sway" => return Desktop::Sway,
+            "hyprland" => return Desktop::Hyprland,
+            _ => {}
+        }
+    }
+    // Started from a text console, these two may not have a name.
+    match () {
+        _ if set("HYPRLAND_INSTANCE_SIGNATURE") => Desktop::Hyprland,
+        _ if set("SWAYSOCK") => Desktop::Sway,
+        _ => Desktop::Gnome,
+    }
 }
 
 pub fn adapter() -> Adapter {
-    if is_running("dev.teslerkit.Watcher") {
+    if is_running(WATCHER.0) {
         return Adapter::Active;
     }
-    if is_kde() {
-        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
-        return if wayland { Adapter::Off } else { Adapter::NeedsWayland };
+    match desktop() {
+        Desktop::Gnome => {}
+        Desktop::Kde if std::env::var_os("WAYLAND_DISPLAY").is_none_or(|v| v.is_empty()) => {
+            return Adapter::NeedsWayland;
+        }
+        _ => return Adapter::Off,
     }
     match invoke(EXTENSIONS, "GetExtensionInfo", Some((EXTENSION,).to_variant())) {
         Err(_) => Adapter::Unsupported,
@@ -141,13 +170,44 @@ pub fn adapter() -> Adapter {
 
 /// Switches it on now and for every later login.
 pub fn enable_adapter() -> bool {
-    if is_kde() {
-        let args = ["--user", "enable", "--now", "teslerkit-watcher.service"];
-        return std::process::Command::new("systemctl").args(args).status().is_ok_and(|s| s.success());
+    match desktop() {
+        Desktop::Gnome => {
+            invoke(EXTENSIONS, "EnableExtension", Some((EXTENSION,).to_variant())).is_ok()
+        }
+        Desktop::Kde => {
+            let args = ["--user", "enable", "--now", "teslerkit-watcher.service"];
+            Command::new("systemctl").args(args).status().is_ok_and(|s| s.success())
+        }
+        // In a group of its own, so that it outlives the panel.
+        Desktop::Sway | Desktop::Hyprland => {
+            Command::new("teslerkit-watcher").process_group(0).spawn().is_ok()
+        }
     }
-    invoke(EXTENSIONS, "EnableExtension", Some((EXTENSION,).to_variant())).is_ok()
 }
 
+/// These desktops only start what their config names, and that file belongs to the user.
+/// Returns the file and the line to add.
+pub fn login_line() -> Option<(&'static str, &'static str)> {
+    match desktop() {
+        Desktop::Gnome | Desktop::Kde => None,
+        Desktop::Sway => Some(("~/.config/sway/config", "exec teslerkit-watcher")),
+        Desktop::Hyprland => {
+            let old = glib::user_config_dir().join("hypr/hyprland.conf").exists()
+                && !glib::user_config_dir().join("hypr/hyprland.lua").exists();
+            Some(if old {
+                ("~/.config/hypr/hyprland.conf", "exec-once = teslerkit-watcher")
+            } else {
+                (
+                    "~/.config/hypr/hyprland.lua",
+                    "hl.on(\"hyprland.start\", function() hl.exec_cmd(\"teslerkit-watcher\") end)",
+                )
+            })
+        }
+    }
+}
+
+const WATCHER: (&str, &str, &str) =
+    ("dev.teslerkit.Watcher", "/dev/teslerkit/Watcher", "dev.teslerkit.Watcher1");
 const SCHEMA: &str = "org.gnome.shell.extensions.teslerkit";
 const SHORTCUT: &str = "toggle-panel";
 
@@ -164,7 +224,11 @@ const KDE_ACTION: [&str; 4] =
     ["dev.teslerkit.Panel", "toggle-panel", "TeslerKit", "Open or close TeslerKit"];
 
 pub fn shortcut() -> Option<String> {
-    if is_kde() {
+    if matches!(desktop(), Desktop::Sway | Desktop::Hyprland) {
+        let keys: String = invoke(WATCHER, "Shortcut", None).ok()?.child_value(0).get()?;
+        return Some(keys).filter(|k| !k.is_empty());
+    }
+    if desktop() == Desktop::Kde {
         let reply = invoke(KDE_SHORTCUTS, "shortcut", Some((KDE_ACTION.to_vec(),).to_variant())).ok()?;
         let keys: Vec<i32> = reply.child_value(0).get()?;
         return from_qt(*keys.first()?);
@@ -172,8 +236,13 @@ pub fn shortcut() -> Option<String> {
     shell_settings()?.strv(SHORTCUT).first().map(|s| s.to_string())
 }
 
+/// Returns false if the keys cannot be used.
 pub fn set_shortcut(accelerator: &str) -> bool {
-    if is_kde() {
+    if matches!(desktop(), Desktop::Sway | Desktop::Hyprland) {
+        return invoke(WATCHER, "SetShortcut", Some((accelerator,).to_variant()))
+            .is_ok_and(|r| r.child_value(0).get() == Some(true));
+    }
+    if desktop() == Desktop::Kde {
         let Some(key) = to_qt(accelerator) else { return false };
         let args = (KDE_ACTION.to_vec(), vec![key]).to_variant();
         return invoke(KDE_SHORTCUTS, "setForeignShortcut", Some(args)).is_ok();
