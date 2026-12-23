@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=TeslerKit Watcher
+Comment=Connects TeslerKit to KDE Plasma
+Exec=/usr/bin/teslerkit-watcher
+Icon=dev.teslerkit.Panel
+NoDisplay=true
+OnlyShowIn=KDE;
+# KWin only lets programs paste that say so here.
+X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input

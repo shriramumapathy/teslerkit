@@ -26,7 +26,7 @@ background removal for the camera.
 
 | | v1 | v2 |
 |---|---|---|
-| Desktops | GNOME on Wayland | KDE Plasma, Hyprland, Sway, then X11 desktops |
+| Desktops | GNOME on Wayland | KDE Plasma on Wayland (**built**, tested on 5.27 only), Hyprland, Sway, then X11 desktops |
 | Distros | Ubuntu 24.04 and newer | Any, through Flathub, AUR and an RPM repo |
 | Processors | x86-64 | ARM64 |
 
@@ -55,7 +55,8 @@ background removal for the camera.
 - Finished captures are saved to Pictures or Videos and listed in the history. Deleting a
   recording asks whether to move the file to the trash too. Deleting a screenshot only removes it
   from the history; the file stays in Pictures.
-- A red indicator with a stop button is visible for the whole recording.
+- A red indicator with a stop button is visible for the whole recording. Not on KDE yet, where the
+  panel has the stop button.
 - Losing a device mid-recording ends the recording and keeps everything up to that point.
 - A crash or power cut must not lose the recording: v1 writes MKV and repackages it as MP4 when
   it ends.
@@ -103,6 +104,7 @@ background removal for the camera.
 | Part | Built with | Lifetime |
 |---|---|---|
 | `extension/` | GJS | With the shell. Kept small, since a fault here affects the desktop |
+| `teslerkit-watcher` | Rust, Wayland, zbus | With the KDE session. The extension's place on KDE |
 | `teslerkit-daemon` | Rust, zbus, SQLite. No GTK | Always |
 | `teslerkit-panel` | Rust, GTK4, libadwaita | Opened by the hotkey, exits when closed |
 | `teslerkit-record` | Rust, GStreamer, PipeWire | One per recording |
@@ -115,6 +117,29 @@ background removal for the camera.
   the background or to stay above other windows.
 - **Other desktops get an adapter** that does the extension's four jobs and talks to the same
   daemon. Nothing else changes.
+
+### The KDE adapter
+
+`teslerkit-watcher` needs no plug-in in the desktop. **Turn On** enables its systemd user service.
+
+| Job | How |
+|---|---|
+| Watch and set the clipboard | Wayland `wlr-data-control`, which Sway and Hyprland have too |
+| Hotkey | KDE's global shortcuts, so it is also listed in System Settings |
+| Stay on top, know the app in front | A script of a few lines that it loads into KWin |
+| Paste | KWin's `fake_input`. KWin only allows it because `dev.teslerkit.Watcher.desktop` asks for it, and `Exec` there must be the full path of the program |
+
+- KDE's own clipboard manager puts content back when its app closes, **without the secret marker**.
+  Those copies are marked `application/x-kde-onlyReplaceEmpty` and never stored.
+- It also puts back the last copy of the previous session when it starts, with no mark at all. So
+  nothing is stored in the first 5 seconds after `org.kde.klipper` appears.
+- Picking an old item from KDE's own clipboard menu counts as a new copy, even if it first came
+  from a blocked app. There is no way to tell.
+- Only one watcher may run. The name must be requested without queueing, or a second one stays.
+- KDE's screenshot dialog saves to Pictures and reports a cancel if that folder does not exist.
+- Headless KWin 5.27 delivers a black picture for a whole screen, and crashes if the pointer moves
+  meanwhile. Recording a window works there. **Whole-screen recording on KDE has yet to be tried on
+  a real screen.**
 
 ### D-Bus interface `dev.teslerkit.Daemon1`
 
@@ -216,6 +241,7 @@ avoids shipping the codecs ourselves. This needs a proper check.
 | Risk | Plan |
 |---|---|
 | GNOME releases break the extension, twice a year | Keep it small. Test against the beta in CI |
+| Plasma 6 differs from the tested 5.27 | The script handles both by name, but it must be tried on a real Plasma 6 |
 | Users must log out once after installing | First-run guide says so |
 | Software H.264 encoding is slow at 4K | Use the graphics card's encoder when present. Not built: it needs testing on real graphics cards |
 | The camera is busy in another app | Say so clearly, and offer to record without it |

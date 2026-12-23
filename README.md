@@ -1,7 +1,7 @@
 # TeslerKit
 
 Clipboard history, screenshots, a screen recorder with a camera bubble, and offline file conversion,
-for Ubuntu 24.04+ on GNOME.
+for Ubuntu and Kubuntu 24.04+, on GNOME or KDE Plasma with Wayland.
 Named after Larry Tesler, who developed cut, copy and paste, and whose law says that every app has
 some complexity that cannot be removed, only moved. It should not be moved to you.
 
@@ -13,11 +13,15 @@ Download the `.deb` from [Releases](https://github.com/shriramumapathy/teslerkit
 run this in the folder where you saved it:
 
 ```bash
-sudo apt install ./teslerkit_0.6.0_amd64.deb
+sudo apt install ./teslerkit_0.7.0_amd64.deb
 ```
 
 Log out and back in. Open **TeslerKit** from your apps and press **Turn On**. After an update, log out
 and back in again.
+
+**On KDE Plasma** you need the Wayland session: choose **Plasma (Wayland)** on the login screen. You can
+press **Turn On** right after installing, without logging out. KDE support was tested on Plasma 5.27,
+which Kubuntu 24.04 has. Plasma 6 is untested.
 
 Coming from Satchel 0.3 or older? Installing this replaces it and keeps your history. Turn it on
 again, and set your shortcut and recording options again if you had changed them.
@@ -68,6 +72,8 @@ teslerkit-record
 ```bash
 teslerkit-synctest --seconds 600 --period 3
 ```
+
+On KDE there is no red timer. Open the panel and press **Stop Recording** instead.
 
 **Convert and compress**
 

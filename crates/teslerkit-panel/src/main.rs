@@ -9,7 +9,7 @@ mod service;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use service::{Extension, Row};
+use service::{Adapter, Row};
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 /// Enough to fill the panel. The rest follows once it is on screen.
@@ -120,14 +120,15 @@ impl Ui {
     }
 
     fn check_setup(&self) {
-        let (text, button) = match service::extension() {
-            Extension::Active => {
+        let (text, button) = match service::adapter() {
+            Adapter::Active => {
                 self.setup.set_revealed(false);
                 return;
             }
-            Extension::Off => ("TeslerKit is not watching the clipboard yet", Some("Turn On")),
-            Extension::NeedsLogin => ("Log out and back in to finish installing TeslerKit", None),
-            Extension::NoShell => ("TeslerKit needs the GNOME desktop for now", None),
+            Adapter::Off => ("TeslerKit is not watching the clipboard yet", Some("Turn On")),
+            Adapter::NeedsLogin => ("Log out and back in to finish installing TeslerKit", None),
+            Adapter::NeedsWayland => ("Log out and choose Plasma (Wayland) to use TeslerKit", None),
+            Adapter::Unsupported => ("TeslerKit needs GNOME or KDE Plasma for now", None),
         };
         self.setup.set_title(text);
         self.setup.set_button_label(button);
@@ -521,7 +522,7 @@ fn build(app: &adw::Application) -> Rc<Ui> {
     });
     let u = ui.clone();
     setup.connect_button_clicked(move |_| {
-        service::enable_extension();
+        service::enable_adapter();
         // The shell needs a moment to load it.
         let u = u.clone();
         glib::timeout_add_local_once(std::time::Duration::from_millis(700), move || u.check_setup());

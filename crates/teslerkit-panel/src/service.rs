@@ -1,5 +1,5 @@
 //! Everything the panel asks of other processes.
-use gtk::{gio, glib, prelude::*};
+use gtk::{gio, glib, glib::translate::FromGlib, prelude::*};
 
 pub const EXTENSION: &str = "teslerkit@teslerkit.dev";
 
@@ -55,10 +55,14 @@ pub fn content(id: i64) -> Option<glib::Bytes> {
 const RECORDER: (&str, &str, &str) =
     ("dev.teslerkit.Recorder", "/dev/teslerkit/Recorder", "dev.teslerkit.Recorder1");
 
-pub fn is_recording() -> bool {
+fn is_running(name: &str) -> bool {
     let bus = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus");
-    invoke(bus, "NameHasOwner", Some((RECORDER.0,).to_variant()))
+    invoke(bus, "NameHasOwner", Some((name,).to_variant()))
         .is_ok_and(|v| v.child_value(0).get().unwrap_or(false))
+}
+
+pub fn is_recording() -> bool {
+    is_running(RECORDER.0)
 }
 
 pub fn stop_recording() -> Result<(), glib::Error> {
@@ -95,32 +99,52 @@ pub fn on_changed(f: impl Fn() + 'static) -> Option<gio::SignalSubscription> {
     ))
 }
 
+/// Whether the part that connects to the desktop is at work: an extension on GNOME, a small
+/// background program on KDE.
 #[derive(Debug, PartialEq)]
-pub enum Extension {
+pub enum Adapter {
     Active,
     /// Installed, but switched off or not loaded properly.
     Off,
     /// GNOME only notices a newly installed extension at login.
     NeedsLogin,
-    /// Not running on GNOME.
-    NoShell,
+    /// KDE running on X11.
+    NeedsWayland,
+    /// Another desktop.
+    Unsupported,
 }
 
-pub fn extension() -> Extension {
+pub fn is_kde() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').any(|d| d == "KDE"))
+}
+
+pub fn adapter() -> Adapter {
+    if is_running("dev.teslerkit.Watcher") {
+        return Adapter::Active;
+    }
+    if is_kde() {
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        return if wayland { Adapter::Off } else { Adapter::NeedsWayland };
+    }
     match invoke(EXTENSIONS, "GetExtensionInfo", Some((EXTENSION,).to_variant())) {
-        Err(_) => Extension::NoShell,
+        Err(_) => Adapter::Unsupported,
         Ok(reply) => {
             let info = glib::VariantDict::new(Some(&reply.child_value(0)));
             match info.lookup::<f64>("state") {
-                Ok(Some(1.0)) => Extension::Active,
-                Ok(Some(_)) => Extension::Off,
-                _ => Extension::NeedsLogin,
+                Ok(Some(1.0)) => Adapter::Active,
+                Ok(Some(_)) => Adapter::Off,
+                _ => Adapter::NeedsLogin,
             }
         }
     }
 }
 
-pub fn enable_extension() -> bool {
+/// Switches it on now and for every later login.
+pub fn enable_adapter() -> bool {
+    if is_kde() {
+        let args = ["--user", "enable", "--now", "teslerkit-watcher.service"];
+        return std::process::Command::new("systemctl").args(args).status().is_ok_and(|s| s.success());
+    }
     invoke(EXTENSIONS, "EnableExtension", Some((EXTENSION,).to_variant())).is_ok()
 }
 
@@ -133,12 +157,80 @@ fn shell_settings() -> Option<gio::Settings> {
     Some(gio::Settings::new(SCHEMA))
 }
 
+const KDE_SHORTCUTS: (&str, &str, &str) =
+    ("org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel");
+/// As registered by teslerkit-watcher
+const KDE_ACTION: [&str; 4] =
+    ["dev.teslerkit.Panel", "toggle-panel", "TeslerKit", "Open or close TeslerKit"];
+
 pub fn shortcut() -> Option<String> {
+    if is_kde() {
+        let reply = invoke(KDE_SHORTCUTS, "shortcut", Some((KDE_ACTION.to_vec(),).to_variant())).ok()?;
+        let keys: Vec<i32> = reply.child_value(0).get()?;
+        return from_qt(*keys.first()?);
+    }
     shell_settings()?.strv(SHORTCUT).first().map(|s| s.to_string())
 }
 
 pub fn set_shortcut(accelerator: &str) -> bool {
+    if is_kde() {
+        let Some(key) = to_qt(accelerator) else { return false };
+        let args = (KDE_ACTION.to_vec(), vec![key]).to_variant();
+        return invoke(KDE_SHORTCUTS, "setForeignShortcut", Some(args)).is_ok();
+    }
     let done = shell_settings().is_some_and(|s| s.set_strv(SHORTCUT, [accelerator]).is_ok());
     gio::Settings::sync();
     done
+}
+
+/// KDE stores a shortcut as one number: Qt's code for the key, plus one bit for each modifier.
+const QT_MODIFIERS: [(&str, i32); 4] = [
+    ("<Control>", 0x0400_0000),
+    ("<Alt>", 0x0800_0000),
+    ("<Super>", 0x1000_0000),
+    ("<Shift>", 0x0200_0000),
+];
+const QT_F1: i32 = 0x0100_0030;
+
+fn from_qt(code: i32) -> Option<String> {
+    let mut name: String =
+        QT_MODIFIERS.iter().filter(|m| code & m.1 != 0).map(|m| m.0).collect();
+    match code & 0x01ff_ffff {
+        key @ QT_F1..=0x0100_0052 => name.push_str(&format!("F{}", key - QT_F1 + 1)),
+        key @ 0x21..=0xff => {
+            // Safe: in this range, the number of a key is the number of its character.
+            let key = unsafe { gtk::gdk::Key::from_glib(key as u32) }.to_lower();
+            name.push_str(&key.name()?);
+        }
+        _ => return None,
+    }
+    Some(name)
+}
+
+fn to_qt(accelerator: &str) -> Option<i32> {
+    let mut rest = accelerator;
+    let mut code = 0;
+    while let Some(modifier) = QT_MODIFIERS.iter().find(|m| rest.starts_with(m.0)) {
+        code |= modifier.1;
+        rest = &rest[modifier.0.len()..];
+    }
+    if let Some(n) = rest.strip_prefix('F').and_then(|n| n.parse::<i32>().ok()) {
+        return (1..=35).contains(&n).then(|| code | (QT_F1 + n - 1));
+    }
+    let key = gtk::gdk::Key::from_name(rest)?.to_unicode()?.to_ascii_uppercase() as i32;
+    (0x21..=0xff).contains(&key).then_some(code | key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcuts_survive_the_way_to_kde_and_back() {
+        assert_eq!(to_qt("<Shift><Super>c"), Some(0x1200_0043));
+        for name in ["<Super><Shift>c", "<Control><Alt>F5", "<Super>period", "<Alt>7"] {
+            assert_eq!(from_qt(to_qt(name).unwrap()).as_deref(), Some(name));
+        }
+        assert_eq!((to_qt("<Super>Home"), from_qt(0)), (None, None));
+    }
 }

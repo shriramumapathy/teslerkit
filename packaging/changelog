@@ -1,3 +1,10 @@
+teslerkit (0.7.0) noble; urgency=medium
+
+  * KDE Plasma on Wayland: clipboard history, shortcut, floating panel and
+    pasting, next to the existing support for GNOME.
+
+ -- TeslerKit developers <noreply@teslerkit.invalid>  Wed, 23 Dec 2026 13:00:00 +0000
+
 teslerkit (0.6.0) noble; urgency=medium
 
   * Recipes: save a conversion and run it again with one click.

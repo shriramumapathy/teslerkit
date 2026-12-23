@@ -1,0 +1,15 @@
+[Unit]
+Description=TeslerKit for KDE Plasma
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionEnvironment=XDG_CURRENT_DESKTOP=KDE
+# On X11 it could only fail, again and again.
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+ExecStart=/usr/bin/teslerkit-watcher
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target
