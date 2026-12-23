@@ -104,5 +104,7 @@ jobs:
           # Everything before 1.0 is a test version.
           early=""
           case "$TAG" in v0.*) early="--prerelease" ;; esac
-          gh release create "$TAG" --verify-tag $early --generate-notes \
-            --title "TeslerKit ${TAG#v}" *.deb SHA256SUMS
+          # It already exists if the tag was made on GitHub's release page.
+          gh release view "$TAG" > /dev/null 2>&1 ||
+            gh release create "$TAG" --verify-tag $early --generate-notes --title "TeslerKit ${TAG#v}"
+          gh release upload "$TAG" *.deb SHA256SUMS
