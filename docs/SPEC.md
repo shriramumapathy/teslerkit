@@ -183,7 +183,7 @@ the recording ones.
 2. The signing key is kept offline. CI signs with a subkey that can be revoked.
 3. Flathub in v2, with the extension published separately on extensions.gnome.org.
 
-**Licences to settle before the first public release:** x264 is GPL, and H.264 and AAC may need
+**Patents to settle before the launch (see [LAUNCH.md](LAUNCH.md)):** x264 is GPL, and H.264 and AAC may need
 patent licences in some countries. Depending on Ubuntu's own packages, as the prototype does,
 avoids shipping the codecs ourselves. This needs a proper check.
 

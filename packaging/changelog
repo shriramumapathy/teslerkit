@@ -1,0 +1,7 @@
+teslerkit (0.4.0) noble; urgency=medium
+
+  * First version published on GitHub. Called Satchel up to 0.3.
+  * Clipboard history, screenshots, screen recording with a camera bubble,
+    and offline conversion of pictures, video and sound.
+
+ -- TeslerKit developers <noreply@teslerkit.invalid>  Wed, 23 Dec 2026 10:42:20 +0000

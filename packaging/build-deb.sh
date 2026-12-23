@@ -2,7 +2,7 @@
 # Builds dist/teslerkit_<version>_<arch>.deb from the release binaries.
 set -eu
 cd "$(dirname "$0")/.."
-cargo build --release
+cargo build --release --locked
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 arch=$(dpkg --print-architecture)
 root=$(mktemp -d)
@@ -21,6 +21,8 @@ install -Dm644 -t "$ext" extension/metadata.json extension/extension.js
 install -Dm644 -t "$root/usr/share/glib-2.0/schemas" extension/schemas/*.xml packaging/*.gschema.xml
 
 install -Dm644 packaging/copyright "$root/usr/share/doc/teslerkit/copyright"
+gzip -9n < packaging/changelog > "$root/usr/share/doc/teslerkit/changelog.gz"
+chmod 644 "$root/usr/share/doc/teslerkit/changelog.gz"
 
 # Work out library versions from the binaries themselves.
 mkdir -p "$root/debian"
@@ -40,11 +42,12 @@ Conflicts: satchel
 Replaces: satchel
 Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: $libs, gnome-shell (>= 46), gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav, ffmpeg, libvips-tools (>= 8.15), libheif-plugin-aomenc, libheif-plugin-libde265
+Depends: $libs, python3, gnome-shell (>= 46), gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav, ffmpeg, libvips-tools (>= 8.15), libheif-plugin-aomenc, libheif-plugin-libde265
 Recommends: python3-gi, python3-gi-cairo, gir1.2-gtk-4.0, gir1.2-gstreamer-1.0, xdg-desktop-portal-gnome
 Description: clipboard history, screen recorder and file converter (prototype)
  Searchable clipboard history in a floating panel, screen recording with a
- camera bubble, and offline conversion of pictures, video and sound. Prototype for testing, not for everyday use.
+ camera bubble, and offline conversion of pictures, video and sound.
+ Prototype for testing, not for everyday use.
 C
 mkdir -p dist
 dpkg-deb --root-owner-group --build "$root" "dist/teslerkit_${version}_${arch}.deb"

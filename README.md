@@ -8,6 +8,9 @@ The plan is in [docs/SPEC.md](docs/SPEC.md).
 
 ## Install
 
+Download the `.deb` from [Releases](https://github.com/shriramumapathy/teslerkit/releases), then
+run this in the folder where you saved it:
+
 ```bash
 sudo apt install ./teslerkit_0.4.0_amd64.deb
 ```
