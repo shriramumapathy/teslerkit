@@ -8,28 +8,11 @@ arch=$(dpkg --print-architecture)
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 chmod 755 "$root"
-ext="$root/usr/share/gnome-shell/extensions/teslerkit@teslerkit.dev"
-
-for b in teslerkit-daemon teslerkit-panel teslerkit-record teslerkit-convert teslerkit-watcher; do
-  install -Dm755 "target/release/$b" "$root/usr/bin/$b"
-done
-install -Dm755 tools/teslerkit-synctest "$root/usr/bin/teslerkit-synctest"
-install -Dm644 -t "$root/usr/share/dbus-1/services" packaging/dev.teslerkit.*.service
-install -Dm644 -t "$root/usr/lib/systemd/user" packaging/teslerkit-watcher.service
-install -Dm644 -t "$root/usr/share/applications" packaging/*.desktop
-install -Dm644 -t "$ext" extension/metadata.json extension/extension.js
-# System-wide extensions read their settings schema from the system directory.
-install -Dm644 -t "$root/usr/share/glib-2.0/schemas" extension/schemas/*.xml packaging/*.gschema.xml
+packaging/install-files.sh "$root"
 
 install -Dm644 packaging/copyright "$root/usr/share/doc/teslerkit/copyright"
 gzip -9n < packaging/changelog > "$root/usr/share/doc/teslerkit/changelog.gz"
 chmod 644 "$root/usr/share/doc/teslerkit/changelog.gz"
-
-for size in scalable symbolic; do
-  suffix=$([ "$size" = symbolic ] && echo -symbolic || true)
-  install -Dm644 -t "$root/usr/share/icons/hicolor/$size/apps" \
-    "packaging/icons/dev.teslerkit.Panel$suffix.svg"
-done
 
 # With our public key in place, installing the package also sets up updates.
 if [ -f packaging/teslerkit.asc ]; then

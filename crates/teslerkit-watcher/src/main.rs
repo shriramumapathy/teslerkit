@@ -1,5 +1,6 @@
 //! The adapter for every desktop but GNOME. Does what the extension does on GNOME: watches
 //! the clipboard, opens the panel on the hotkey, keeps it on top, and pastes.
+mod data_control;
 mod cinnamon;
 mod filter;
 mod kde;

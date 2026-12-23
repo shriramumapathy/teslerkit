@@ -1,7 +1,7 @@
 # TeslerKit
 
 Clipboard history, screenshots, a screen recorder with a camera bubble, and offline file conversion,
-for Ubuntu and Kubuntu 24.04+, on GNOME, KDE Plasma, Sway or Hyprland with Wayland, or on XFCE, MATE or Cinnamon with X11.
+for Ubuntu and Kubuntu 24.04+ and Fedora 44 and 45, on GNOME, KDE Plasma, Sway or Hyprland with Wayland, or on XFCE, MATE or Cinnamon with X11.
 Named after Larry Tesler, who developed cut, copy and paste, and whose law says that every app has
 some complexity that cannot be removed, only moved. It should not be moved to you.
 
@@ -9,19 +9,36 @@ The plan is in [docs/SPEC.md](docs/SPEC.md).
 
 ## Install
 
-Download the `.deb` from [Releases](https://github.com/shriramumapathy/teslerkit/releases), then
-run this in the folder where you saved it:
+Download the package from [Releases](https://github.com/shriramumapathy/teslerkit/releases), then run
+one of these in the folder where you saved it.
+
+On Ubuntu, the `.deb`:
 
 ```bash
-sudo apt install ./teslerkit_0.9.0_amd64.deb
+sudo apt install ./teslerkit_0.10.0_amd64.deb
 ```
+
+On Fedora, the `.rpm`:
+
+```bash
+sudo dnf install ./teslerkit-0.10.0-1.x86_64.rpm
+```
+
+Fedora leaves out the program that makes MP4 videos. Recording and converting to MP4 or MKV need it,
+and Cisco offers it for free:
+
+```bash
+sudo dnf install --allowerasing openh264
+```
+
+With the full codecs from [RPM Fusion](https://rpmfusion.org) you do not need that.
 
 Log out and back in. Open **TeslerKit** from your apps and press **Turn On**. After an update, log out
 and back in again.
 
 **On KDE Plasma** you need the Wayland session: choose **Plasma (Wayland)** on the login screen. You can
-press **Turn On** right after installing, without logging out. KDE support was tested on Plasma 5.27,
-which Kubuntu 24.04 has. Plasma 6 is untested.
+press **Turn On** right after installing, without logging out. Tested with the window managers
+of Plasma 5.27 and 6.8, not yet on a full desktop.
 
 **On Sway and Hyprland**, press **Turn On**, then add the line it shows to your config, so that TeslerKit
 starts at every login:
@@ -129,6 +146,8 @@ you use. TeslerKit tells you if one is missing.
 | Word, Excel and PowerPoint files to PDF | `sudo apt install libreoffice` |
 | Word, Markdown, web pages and e-books into each other | `sudo apt install pandoc` |
 
+On Fedora, write `dnf` instead of `apt`.
+
 It works from a terminal too. `--help` lists the options:
 
 ```bash
@@ -143,14 +162,15 @@ power cut, open the panel: it finishes the job and lists the recording.
 ## Remove
 
 ```bash
-sudo apt remove teslerkit
+sudo apt remove teslerkit   # Fedora: sudo dnf remove teslerkit
 ```
 
 History stays in `~/.local/share/teslerkit` until you delete that folder.
 
 ## Build
 
-Needs Rust 1.92 or newer, `libgtk-4-dev`, `libadwaita-1-dev`, `libsqlite3-dev`,
+On Fedora, install what `.github/workflows/build.yml` lists and run `packaging/build-rpm.sh`. On Ubuntu:
+you need Rust 1.92 or newer, `libgtk-4-dev`, `libadwaita-1-dev`, `libsqlite3-dev`,
 `libgstreamer1.0-dev`, `ffmpeg` and `libvips-tools`. The
 tests also need `pandoc`, `ghostscript`, `libreoffice` and `poppler-utils`.
 

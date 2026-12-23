@@ -53,7 +53,7 @@ pub fn convert(input: &Path, to: Format, level: Level, work: &Workspace) -> Resu
 fn need(command: &str, name: &str, package: &str) -> Result<()> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let found = std::env::split_paths(&path).any(|d| d.join(command).is_file());
-    ensure!(found, "this needs {name}. Install it with: sudo apt install {package}");
+    ensure!(found, "this needs {name}. Install it with: {}", teslerkit_session::install_command(package));
     Ok(())
 }
 

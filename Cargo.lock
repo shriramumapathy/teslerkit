@@ -1539,16 +1539,17 @@ dependencies = [
 
 [[package]]
 name = "teslerkit-convert"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "clap",
  "ctrlc",
+ "teslerkit-session",
 ]
 
 [[package]]
 name = "teslerkit-daemon"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "rusqlite",
@@ -1558,7 +1559,7 @@ dependencies = [
 
 [[package]]
 name = "teslerkit-panel"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "gtk4",
  "libadwaita",
@@ -1567,7 +1568,7 @@ dependencies = [
 
 [[package]]
 name = "teslerkit-record"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -1583,17 +1584,18 @@ dependencies = [
 
 [[package]]
 name = "teslerkit-session"
-version = "0.9.0"
+version = "0.10.0"
 
 [[package]]
 name = "teslerkit-watcher"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "rustix",
  "serde_json",
  "teslerkit-session",
  "wayland-client",
+ "wayland-protocols",
  "wayland-protocols-misc",
  "wayland-protocols-plasma",
  "wayland-protocols-wlr",

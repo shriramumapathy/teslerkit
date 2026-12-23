@@ -30,6 +30,7 @@ pub struct Settings {
     pub mic: bool,
     pub system_audio: bool,
     pub fps: u32,
+    pub encoder: Encoder,
     /// Always Matroska: it stays playable if the recording is cut off.
     pub output: PathBuf,
 }
@@ -113,7 +114,59 @@ pub fn save_picture(picked: Picked, to: &Path) -> Result<()> {
     }
 }
 
-fn describe(s: &Settings, (w, h): (i32, i32)) -> String {
+/// Only trying it tells: an encoder can be listed and still not work.
+fn encodes(name: &str) -> bool {
+    let test = format!("videotestsrc num-buffers=1 ! video/x-raw,width=320,height=240 ! {name} ! fakesink");
+    let Ok(pipe) = gst::parse::launch(&test) else { return false };
+    let started = pipe.set_state(gst::State::Playing).is_ok();
+    let done = started
+        && pipe.bus().and_then(|bus| {
+            bus.timed_pop_filtered(gst::ClockTime::from_seconds(5), &[gst::MessageType::Eos, gst::MessageType::Error])
+        }).is_some_and(|m| m.type_() == gst::MessageType::Eos);
+    let _ = pipe.set_state(gst::State::Null);
+    done
+}
+
+/// What makes the video. Fedora has no x264, only Cisco's OpenH264.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Encoder {
+    X264,
+    OpenH264,
+}
+
+impl Encoder {
+    pub fn find() -> Result<Self> {
+        let has = |name: &str| gst::ElementFactory::find(name).is_some();
+        if has("x264enc") {
+            Ok(Self::X264)
+        } else if has("openh264enc") && encodes("openh264enc") {
+            Ok(Self::OpenH264)
+        } else {
+            bail!(teslerkit_session::openh264_help())
+        }
+    }
+
+    fn describe(self, fps: u32, width: i32, height: i32) -> String {
+        let gop = fps * 2;
+        match self {
+            Self::X264 => format!(
+                "x264enc tune=zerolatency speed-preset=veryfast pass=qual quantizer=23 key-int-max={gop} \
+                 ! video/x-h264,profile=high"
+            ),
+            // It cannot aim for a quality, only for a size: about 6 Mbit/s for 1080p at 30.
+            Self::OpenH264 => {
+                let rate = (i64::from(width) * i64::from(height) * i64::from(fps) / 10).max(1_000_000);
+                format!(
+                    "openh264enc usage-type=screen complexity=low rate-control=bitrate bitrate={rate} \
+                     max-bitrate={} gop-size={gop} multi-thread=0 ! h264parse",
+                    rate * 2
+                )
+            }
+        }
+    }
+}
+
+fn describe(s: &Settings, encoder: Encoder, (w, h): (i32, i32)) -> String {
     // The mixers are forced live so they always follow the clock: a still screen or a silent
     // or late source gets filled in, instead of holding up everything else. They start before
     // their sources do, so both output formats are pinned: a change would break the file.
@@ -122,8 +175,7 @@ fn describe(s: &Settings, (w, h): (i32, i32)) -> String {
              sink_0::zorder=0 sink_0::width={w} sink_0::height={h} sink_0::sizing-policy=keep-aspect-ratio \
            ! {YUV},width={w},height={h},framerate={fps}/1 \
            ! queue max-size-time=2000000000 max-size-bytes=0 max-size-buffers=0 \
-           ! x264enc tune=zerolatency speed-preset=veryfast pass=qual quantizer=23 key-int-max={gop} \
-           ! video/x-h264,profile=high ! queue ! mux. \
+           ! {encoder} ! queue ! mux. \
          matroskamux name=mux ! filesink name=file \
          {source} \
            ! queue leaky=downstream max-size-buffers=3 ! videoconvert n-threads=2 ! {YUV} ! mix.sink_0 ",
@@ -132,7 +184,7 @@ fn describe(s: &Settings, (w, h): (i32, i32)) -> String {
             Source::X11(picked) => format!("{} ! video/x-raw,framerate={}/1", x11_source(picked), s.fps),
         },
         fps = s.fps,
-        gop = s.fps * 2,
+        encoder = encoder.describe(s.fps, w, h),
     );
     if let Some(cam) = &s.camera {
         let (_, _, size) = s.bubble.place(w, h);
@@ -213,7 +265,7 @@ pub fn build(s: &Settings) -> Result<gst::Pipeline> {
 }
 
 fn build_sized(s: &Settings, size: (i32, i32)) -> Result<gst::Pipeline> {
-    let pipe = gst::parse::launch(&describe(s, size))?
+    let pipe = gst::parse::launch(&describe(s, s.encoder, size))?
         .downcast::<gst::Pipeline>()
         .ok()
         .context("not a pipeline")?;
@@ -333,7 +385,7 @@ mod tests {
     #[test]
     fn every_source_combination_builds() {
         gst::init().unwrap();
-        for n in 0..16 {
+        for n in 0..32 {
             let settings = Settings {
                 screen: if n & 8 > 0 {
                     let area = Area { x: 10, y: 20, width: 300, height: 200 };
@@ -347,6 +399,7 @@ mod tests {
                 mic: n & 2 > 0,
                 system_audio: n & 4 > 0,
                 fps: 30,
+                encoder: if n & 16 > 0 { Encoder::OpenH264 } else { Encoder::X264 },
                 output: "/tmp/unused.mkv".into(),
             };
             build_sized(&settings, (1920, 1080)).unwrap();

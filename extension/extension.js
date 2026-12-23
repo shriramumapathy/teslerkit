@@ -203,7 +203,10 @@ export default class TeslerKitExtension extends Extension {
                 return GLib.SOURCE_REMOVE;
             }
             this._pasteId = 0;
-            this._keyboard ??= Clutter.get_default_backend().get_default_seat()
+            // GNOME 51 only has the first way, GNOME 46 only the second.
+            const backend = global.stage.get_context?.().get_backend() ??
+                Clutter.get_default_backend();
+            this._keyboard ??= backend.get_default_seat()
                 .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
             const keys = [Clutter.KEY_Control_L];
             if (TERMINALS.test(wmClass))

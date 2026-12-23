@@ -205,6 +205,8 @@ fn record(args: &Args, runtime: &tokio::runtime::Runtime, bus: &zbus::Connection
         bail!("{}", if busy { "a recording is already running" } else { "the last recording is still being saved" });
     };
     gst::init()?;
+    // Before the user goes on to choose a screen.
+    let encoder = pipeline::Encoder::find()?;
     let mut camera = if args.no_camera {
         None
     } else if args.fake_camera {
@@ -276,6 +278,7 @@ fn record(args: &Args, runtime: &tokio::runtime::Runtime, bus: &zbus::Connection
         mic: !args.no_mic,
         system_audio: !args.no_system_audio,
         fps: args.fps,
+        encoder,
         output: working.clone(),
     })?;
     runtime.block_on(desktop::announce(bus, stop.clone()))?;

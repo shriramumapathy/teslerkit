@@ -2,6 +2,6 @@
   "uuid": "teslerkit@teslerkit.dev",
   "name": "TeslerKit",
   "description": "Clipboard, hotkey and always-on-top support for TeslerKit.",
-  "shell-version": ["46", "47", "48", "49", "50"],
+  "shell-version": ["46", "47", "48", "49", "50", "51"],
   "settings-schema": "org.gnome.shell.extensions.teslerkit"
 }

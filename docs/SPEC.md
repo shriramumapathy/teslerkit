@@ -26,8 +26,8 @@ background removal for the camera.
 
 | | v1 | v2 |
 |---|---|---|
-| Desktops | GNOME on Wayland | KDE Plasma on Wayland (**built**, tested on 5.27 only), Sway and Hyprland (**built**; Hyprland not yet run), XFCE, MATE and Cinnamon on X11 (**built**) |
-| Distros | Ubuntu 24.04 and newer | Fedora and Arch packages. Flathub is on hold, see [FLATHUB.md](FLATHUB.md) |
+| Desktops | GNOME on Wayland | KDE Plasma on Wayland (**built**, tested on the window managers of 5.27 and 6.8), Sway and Hyprland (**built**; Hyprland not yet run), XFCE, MATE and Cinnamon on X11 (**built**) |
+| Distros | Ubuntu 24.04 and newer | Fedora 44 and 45 (**built**), Arch. Flathub is on hold, see [FLATHUB.md](FLATHUB.md) |
 | Processors | x86-64 | ARM64 |
 
 ## 3. Features
@@ -125,7 +125,7 @@ background removal for the camera.
 
 | Job | How |
 |---|---|
-| Watch and set the clipboard | Wayland `wlr-data-control`, which Sway and Hyprland have too |
+| Watch and set the clipboard | Wayland `ext-data-control`, or the older `wlr-data-control`. Plasma 6.8 only has the first, Plasma 5.27 and Sway 1.9 only the second |
 | Hotkey | KDE's global shortcuts, so it is also listed in System Settings |
 | Stay on top, know the app in front | A script of a few lines that it loads into KWin |
 | Paste | KWin's `fake_input`. KWin only allows it because `dev.teslerkit.Watcher.desktop` asks for it, and `Exec` there must be the full path of the program |
@@ -266,7 +266,12 @@ the recording ones.
 
 1. A `.deb` that also registers our signed apt repository, so updates arrive with the system's.
 2. The signing key is kept offline. CI signs with a subkey that can be revoked.
-3. Flathub is on hold, see [FLATHUB.md](FLATHUB.md). Its rules do not allow AI-written packaging.
+3. A Fedora package, built on the oldest supported Fedora so that it also works on newer ones.
+   - Fedora has no x264. It installs a stand-in for Cisco's OpenH264 that is listed as an encoder
+     but fails, so the recorder tries the encoder before the user picks a screen.
+   - It is not signed. `dnf install` accepts a local file, plain `rpm` refuses it.
+   - There is no repository for it yet, so it does not update by itself.
+4. Flathub is on hold, see [FLATHUB.md](FLATHUB.md). Its rules do not allow AI-written packaging.
 
 **Patents to settle before the launch (see [LAUNCH.md](LAUNCH.md)):** x264 is GPL, and H.264 and AAC may need
 patent licences in some countries. Depending on Ubuntu's own packages, as the prototype does,
@@ -287,7 +292,7 @@ avoids shipping the codecs ourselves. This needs a proper check.
 | Risk | Plan |
 |---|---|
 | GNOME releases break the extension, twice a year | Keep it small. Test against the beta in CI |
-| Plasma 6 differs from the tested 5.27 | The script handles both by name, but it must be tried on a real Plasma 6 |
+| Plasma changes what it offers apps. 6.8 dropped the older clipboard protocol | Both are supported. It must still be tried on a full Plasma 6 desktop |
 | Users must log out once after installing | First-run guide says so |
 | Software H.264 encoding is slow at 4K | Use the graphics card's encoder when present. Not built: it needs testing on real graphics cards |
 | The camera is busy in another app | Say so clearly, and offer to record without it |

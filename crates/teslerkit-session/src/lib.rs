@@ -22,9 +22,38 @@ fn decide(get: impl Fn(&str) -> Option<String>) -> bool {
     names.clone().any(lookalike) || !names.any(|n| n == "gnome" || n == "kde")
 }
 
+/// Fedora first installs a stand-in for OpenH264 that cannot encode anything.
+pub fn openh264_help() -> String {
+    format!(
+        "making H.264 video needs OpenH264, which is free from Cisco. Install it with: {}",
+        install_command("--allowerasing openh264")
+    )
+}
+
+/// The command that installs a package on this system.
+pub fn install_command(package: &str) -> String {
+    let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    format!("sudo {} install {package}", if is_fedora(&release) { "dnf" } else { "apt" })
+}
+
+fn is_fedora(release: &str) -> bool {
+    release
+        .lines()
+        .filter_map(|line| line.strip_prefix("ID=").or(line.strip_prefix("ID_LIKE=")))
+        .flat_map(|names| names.trim_matches('"').split(' '))
+        .any(|name| name == "fedora")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::decide;
+    use super::{decide, is_fedora};
+
+    #[test]
+    fn recognises_fedora_and_its_relatives() {
+        assert!(is_fedora("NAME=\"Fedora Linux\"\nID=fedora\n"));
+        assert!(is_fedora("ID=nobara\nID_LIKE=\"rhel centos fedora\""));
+        assert!(!is_fedora("ID=ubuntu\nID_LIKE=debian\nHOME_URL=fedora"));
+    }
 
     #[test]
     fn tells_desktops_apart() {

@@ -205,13 +205,34 @@ fn longest(resize: Option<u32>) -> String {
     })
 }
 
-/// FFmpeg output arguments. `pass` is 1 or 2 when encoding to a size limit.
+/// The program part that makes H.264 video. Fedora has no x264, only Cisco's OpenH264.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum H264 {
+    X264,
+    OpenH264,
+}
+
+impl H264 {
+    /// Picks from FFmpeg's own list of what it can encode with.
+    pub fn choose(encoders: &str) -> Option<Self> {
+        let has = |name: &str| encoders.lines().any(|l| l.split_whitespace().nth(1) == Some(name));
+        if has("libx264") {
+            Some(Self::X264)
+        } else {
+            has("libopenh264").then_some(Self::OpenH264)
+        }
+    }
+}
+
+/// FFmpeg output arguments. `pass` is 1 or 2 when encoding to a size limit, or 0 if the encoder
+/// cannot do it in two.
 pub fn ffmpeg_args(
     format: Format,
     level: Level,
     info: &Info,
     resize: Option<u32>,
     fit: Option<(Budget, u8)>,
+    h264: H264,
 ) -> Result<Vec<String>> {
     let mut a: Vec<String> = Vec::new();
     let mut add = |args: &[&str]| a.extend(strings(args));
@@ -276,12 +297,28 @@ pub fn ffmpeg_args(
         add(&["-vf", &(longest(resize) + &scale(side)), "-pix_fmt", "yuv420p", "-fps_mode", "vfr"]);
         if webm {
             add(&["-c:v", "libvpx-vp9", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4"]);
-        } else {
+        } else if h264 == H264::X264 {
             add(&["-c:v", "libx264", "-preset", "medium"]);
+        } else {
+            add(&["-c:v", "libopenh264", "-g", "250"]);
         }
         match fit {
+            Some((b, 0)) => {
+                let rate = format!("{}k", b.video_kbps);
+                add(&["-rc_mode", "bitrate", "-b:v", &rate, "-maxrate", &rate, "-allow_skip_frames", "1"])
+            }
             Some((b, pass)) => {
                 add(&["-b:v", &format!("{}k", b.video_kbps), "-pass", &pass.to_string()])
+            }
+            None if !webm && h264 == H264::OpenH264 => {
+                let quality = match level {
+                    Level::Original => "18",
+                    Level::High => "22",
+                    Level::Balanced => "27",
+                    Level::Small => "32",
+                };
+                // It only respects a fixed quality in this mode, and only with room to spare.
+                add(&["-rc_mode", "quality", "-b:v", "100M", "-qmin", quality, "-qmax", quality]);
             }
             None => {
                 let crf = match (webm, level) {
@@ -367,13 +404,27 @@ mod tests {
 
     #[test]
     fn copies_streams_only_when_they_fit() {
-        let args = |f, l, i: &Info| ffmpeg_args(f, l, i, None, None).unwrap().join(" ");
+        let args = |f, l, i: &Info| ffmpeg_args(f, l, i, None, None, H264::X264).unwrap().join(" ");
         let phone = info("h264", Some("aac"));
         assert!(args(Format::Mp4, Level::Original, &phone).contains("-c:v copy"));
         assert!(args(Format::Mp4, Level::Balanced, &phone).contains("libx264"));
         assert!(args(Format::Webm, Level::Original, &phone).contains("vp9"));
         let mixed = args(Format::Mp4, Level::Original, &info("h264", Some("opus")));
         assert!(mixed.contains("-c:v copy") && mixed.contains("-c:a aac"), "{mixed}");
+    }
+
+    #[test]
+    fn works_with_either_encoder() {
+        let line = |name: &str| format!(" V....D {name}   something (codec h264)\n");
+        let both = line("libopenh264") + &line("libx264");
+        assert_eq!(H264::choose(&both), Some(H264::X264));
+        assert_eq!(H264::choose(&line("libopenh264")), Some(H264::OpenH264));
+        assert_eq!(H264::choose(&line("libx264rgb")), None);
+        let i = info("h264", Some("aac"));
+        let plan = budget(10_000_000, &i, 60.0).unwrap();
+        let args = |fit| ffmpeg_args(Format::Mp4, Level::Small, &i, None, fit, H264::OpenH264).unwrap().join(" ");
+        assert!(args(Some((plan, 0))).contains("-b:v") && !args(Some((plan, 0))).contains("-pass"));
+        assert!(!args(None).contains("-crf"));
     }
 
     #[test]

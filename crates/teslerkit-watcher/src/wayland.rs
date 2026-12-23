@@ -1,7 +1,8 @@
 //! The clipboard and the keyboard, both through Wayland protocols.
 use crate::{
-    filter::{Filter, Wanted, OURS},
-    offer_types, Front, Order, Store, MAX_BYTES,
+    data_control::{self, Offered},
+    filter::{Filter, Wanted},
+    Front, Order, Store, MAX_BYTES,
 };
 use anyhow::{Context, Result};
 use rustix::{
@@ -33,12 +34,6 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::{
     zwlr_foreign_toplevel_handle_v1::{self as window, ZwlrForeignToplevelHandleV1 as Window},
     zwlr_foreign_toplevel_manager_v1::{self as windows, ZwlrForeignToplevelManagerV1 as Windows},
 };
-use wayland_protocols_wlr::data_control::v1::client::{
-    zwlr_data_control_device_v1::{self as device, ZwlrDataControlDeviceV1 as Device},
-    zwlr_data_control_manager_v1::ZwlrDataControlManagerV1 as Manager,
-    zwlr_data_control_offer_v1::{self as offer, ZwlrDataControlOfferV1 as Offer},
-    zwlr_data_control_source_v1::{self as source, ZwlrDataControlSourceV1 as Source},
-};
 use xkbcommon::xkb;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -46,12 +41,6 @@ const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const KEY_LEFTCTRL: u32 = 29;
 const KEY_V: u32 = 47;
 const KEY_LEFTSHIFT: u32 = 42;
-
-type Types = Mutex<Vec<String>>;
-struct Content {
-    mime: String,
-    data: Arc<Vec<u8>>,
-}
 
 /// How keys are pressed. KDE has its own protocol; Sway and Hyprland share another one.
 enum Input {
@@ -66,13 +55,12 @@ struct WindowState {
     active: bool,
 }
 
-struct State {
+pub struct State {
     filter: Filter,
     store: Store,
     front: Front,
-    device: Option<Device>,
-    offer: Option<Offer>,
-    finished: bool,
+    offer: Option<Box<dyn Offered>>,
+    pub finished: bool,
     key_v: u32,
 }
 
@@ -82,8 +70,6 @@ pub fn run(store: Store, front: Front, orders: Receiver<Order>, mut wake: UnixSt
     let (globals, mut queue) = registry_queue_init::<State>(&conn)?;
     let qh = queue.handle();
     let seat: wl_seat::WlSeat = globals.bind(&qh, 1..=5, ()).context("no input seat")?;
-    let manager: Manager =
-        globals.bind(&qh, 1..=2, ()).context("this desktop does not let apps watch the clipboard")?;
     let input = match globals.bind::<OrgKdeKwinFakeInput, _, _>(&qh, 4..=4, ()) {
         Ok(fake) => {
             fake.authenticate("TeslerKit".into(), "Paste the item you picked".into());
@@ -108,13 +94,12 @@ pub fn run(store: Store, front: Front, orders: Receiver<Order>, mut wake: UnixSt
         filter: Filter::default(),
         store,
         front,
-        device: None,
         offer: None,
         finished: false,
         key_v: KEY_V,
     };
     // What is on the clipboard already was copied before the user turned this on.
-    state.device = Some(manager.get_data_device(&seat, &qh, ()));
+    let clipboard = data_control::watch(&globals, &qh, &seat)?;
     let quiet = state.store.clone();
     state.store = Arc::new(|_, _, _| {});
     queue.roundtrip(&mut state)?;
@@ -125,16 +110,7 @@ pub fn run(store: Store, front: Front, orders: Receiver<Order>, mut wake: UnixSt
         queue.dispatch_pending(&mut state)?;
         for order in orders.try_iter() {
             match order {
-                Order::Offer { mime, data } => {
-                    let source = manager.create_data_source(
-                        &qh,
-                        Content { mime: mime.clone(), data: Arc::new(data) },
-                    );
-                    offer_types(&mime).iter().for_each(|t| source.offer((*t).into()));
-                    if let Some(device) = &state.device {
-                        device.set_selection(Some(&source));
-                    }
-                }
+                Order::Offer { mime, data } => clipboard.put(&qh, mime, data),
                 Order::Paste { terminal } => {
                     match &input {
                         Some(Input::Kde(fake)) => press(fake, state.key_v, terminal),
@@ -252,7 +228,7 @@ impl State {
         }
     }
 
-    fn selection(&mut self, offer: Option<Offer>) {
+    pub fn selection(&mut self, offer: Option<Box<dyn Offered>>) {
         if let Some(old) = std::mem::replace(&mut self.offer, offer) {
             old.destroy();
         }
@@ -260,8 +236,7 @@ impl State {
             self.filter.cleared(Instant::now());
             return;
         };
-        let types = offer.data::<Types>().map(|t| t.lock().unwrap().clone()).unwrap_or_default();
-        let Some(Wanted { ask, store }) = self.filter.offered(&types, Instant::now()) else { return };
+        let Some(Wanted { ask, store }) = self.filter.offered(&offer.types(), Instant::now()) else { return };
         let Ok((from, to)) = pipe_with(PipeFlags::CLOEXEC) else { return };
         offer.receive(ask, to.as_fd());
         drop(to);
@@ -275,19 +250,6 @@ impl State {
             }
         });
     }
-}
-
-impl Dispatch<Device, ()> for State {
-    fn event(s: &mut Self, _: &Device, event: device::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        match event {
-            device::Event::Selection { id } => s.selection(id),
-            // Text that is only selected with the mouse is not a copy.
-            device::Event::PrimarySelection { id: Some(offer) } => offer.destroy(),
-            device::Event::Finished => s.finished = true,
-            _ => {}
-        }
-    }
-    event_created_child!(State, Device, [device::EVT_DATA_OFFER_OPCODE => (Offer, Types::default())]);
 }
 
 impl Dispatch<Windows, ()> for State {
@@ -320,29 +282,6 @@ impl Dispatch<Window, Mutex<WindowState>> for State {
     }
 }
 
-impl Dispatch<Offer, Types> for State {
-    fn event(_: &mut Self, _: &Offer, event: offer::Event, types: &Types, _: &Connection, _: &QueueHandle<Self>) {
-        if let offer::Event::Offer { mime_type } = event {
-            types.lock().unwrap().push(mime_type);
-        }
-    }
-}
-
-impl Dispatch<Source, Content> for State {
-    fn event(_: &mut Self, s: &Source, event: source::Event, content: &Content, _: &Connection, _: &QueueHandle<Self>) {
-        match event {
-            source::Event::Send { mime_type, fd } if mime_type != OURS => {
-                debug_assert!(offer_types(&content.mime).contains(&mime_type.as_str()));
-                let data = content.data.clone();
-                // A slow reader must not hold up the clipboard.
-                std::thread::spawn(move || File::from(fd).write_all(&data));
-            }
-            source::Event::Cancelled => s.destroy(),
-            _ => {}
-        }
-    }
-}
-
 impl Dispatch<wl_seat::WlSeat, ()> for State {
     fn event(_: &mut Self, seat: &wl_seat::WlSeat, event: wl_seat::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
         if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(c) } = event {
@@ -367,9 +306,6 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
     fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
-}
-impl Dispatch<Manager, ()> for State {
-    fn event(_: &mut Self, _: &Manager, _: <Manager as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 impl Dispatch<VirtualKeyboards, ()> for State {
     fn event(_: &mut Self, _: &VirtualKeyboards, _: <VirtualKeyboards as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}

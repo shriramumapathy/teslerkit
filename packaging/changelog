@@ -1,3 +1,13 @@
+teslerkit (0.10.0) noble; urgency=medium
+
+  * A package for Fedora 44 and 45.
+  * GNOME 51: pasting works again.
+  * Plasma 6: clipboard history works, through the newer clipboard protocol.
+  * Record and convert with OpenH264 where x264 is missing, and say how to get it.
+  * Name the right command for installing optional programs on Fedora.
+
+ -- TeslerKit developers <noreply@teslerkit.invalid>  Wed, 23 Dec 2026 18:00:00 +0000
+
 teslerkit (0.9.0) noble; urgency=medium
 
   * XFCE, MATE, Cinnamon and other X11 desktops: clipboard history, shortcut,

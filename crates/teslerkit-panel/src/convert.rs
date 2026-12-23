@@ -246,7 +246,7 @@ impl Form {
         self.needs.set_visible(missing.is_some());
         if let Some((name, package)) = missing {
             self.needs.set_title(&format!("This needs {name}, a free program"));
-            self.needs.set_subtitle(&format!("sudo apt install {package}"));
+            self.needs.set_subtitle(&teslerkit_session::install_command(package));
         }
         self.schedule_estimate();
     }

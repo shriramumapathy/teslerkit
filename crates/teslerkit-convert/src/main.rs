@@ -5,7 +5,7 @@ mod media;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use clap::Parser;
-use media::{Format, Info, Kind, Level};
+use media::{H264, Format, Info, Kind, Level};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
@@ -200,9 +200,10 @@ fn image(input: &Path, args: &Args, work: &Workspace) -> Result<()> {
 
 fn media(input: &Path, args: &Args, work: &Workspace) -> Result<()> {
     let info = media::probe(input)?;
+    let h264 = h264(args.to)?;
     let Some(limit) = args.fit.filter(|_| args.to.kind() == Kind::Video && args.to != Format::Gif)
     else {
-        let options = media::ffmpeg_args(args.to, args.level, &info, args.resize, None)?;
+        let options = media::ffmpeg_args(args.to, args.level, &info, args.resize, None, h264)?;
         return ffmpeg(input, options, Some(&work.partial), &info, work, (0.0, 1.0));
     };
     let limit = limit as u64 * 1_000_000;
@@ -212,11 +213,14 @@ fn media(input: &Path, args: &Args, work: &Workspace) -> Result<()> {
     for _ in 0..5 {
         let mut plan = media::budget(target, &info, seconds)?;
         plan.height = plan.height.min(tallest);
-        // The first pass only measures. It is the quicker one.
-        let first = media::ffmpeg_args(args.to, args.level, &info, args.resize, Some((plan, 1)))?;
-        ffmpeg(input, first, None, &info, work, (0.0, 0.35))?;
-        let second = media::ffmpeg_args(args.to, args.level, &info, args.resize, Some((plan, 2)))?;
-        ffmpeg(input, second, Some(&work.partial), &info, work, (0.35, 0.65))?;
+        let options = |pass| media::ffmpeg_args(args.to, args.level, &info, args.resize, Some((plan, pass)), h264);
+        if args.to != Format::Webm && h264 == H264::OpenH264 {
+            ffmpeg(input, options(0)?, Some(&work.partial), &info, work, (0.0, 1.0))?;
+        } else {
+            // The first pass only measures. It is the quicker one.
+            ffmpeg(input, options(1)?, None, &info, work, (0.0, 0.35))?;
+            ffmpeg(input, options(2)?, Some(&work.partial), &info, work, (0.35, 0.65))?;
+        }
         let size = fs::metadata(&work.partial)?.len();
         if size <= limit {
             return Ok(());
@@ -230,6 +234,16 @@ fn media(input: &Path, args: &Args, work: &Workspace) -> Result<()> {
         }
     }
     bail!("could not make this video small enough")
+}
+
+/// The H.264 encoder to use. Only MP4 and MKV need one.
+fn h264(to: Format) -> Result<H264> {
+    if !matches!(to, Format::Mp4 | Format::Mkv) {
+        return Ok(H264::X264);
+    }
+    let out = Command::new("ffmpeg").args(["-hide_banner", "-encoders"]).stdin(Stdio::null()).output()?;
+    H264::choose(&String::from_utf8_lossy(&out.stdout))
+        .context("FFmpeg on this computer cannot make MP4 or MKV videos. WebM works")
 }
 
 /// Runs FFmpeg, reporting progress within the (start, share) of the whole job.
@@ -309,6 +323,8 @@ fn explain(details: &str) -> anyhow::Error {
         anyhow!("the disk is full")
     } else if has("Permission denied") || has("Read-only file system") {
         anyhow!("no permission to save in this folder")
+    } else if has("Unable to create encoder") && has("libopenh264") {
+        anyhow!(teslerkit_session::openh264_help())
     } else if has("requires a password") {
         anyhow!("this file is protected by a password")
     } else if has("No such file or directory") && has("nice:") {
