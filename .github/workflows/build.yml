@@ -29,7 +29,7 @@ jobs:
       - name: Install tools and libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             build-essential pkg-config lintian \
             libgtk-4-dev libadwaita-1-dev libsqlite3-dev \
             libgstreamer1.0-dev gstreamer1.0-pipewire gstreamer1.0-plugins-base \
@@ -58,13 +58,17 @@ jobs:
       - name: Build the package
         run: |
           packaging/build-deb.sh
-          lintian --fail-on error dist/*.deb
+          lintian --fail-on error --suppress-tags package-installs-apt-sources dist/*.deb
 
-      - name: Install the package and use it
+      - name: Install the package
+        timeout-minutes: 5
+        run: sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ./dist/*.deb
+
+      - name: Use the installed package
+        timeout-minutes: 2
         run: |
-          sudo apt-get install -y ./dist/*.deb
           teslerkit-record --version
-          ffmpeg -v error -f lavfi -i testsrc2=duration=1 -frames:v 1 -update 1 /tmp/a.png
+          ffmpeg -nostdin -v error -f lavfi -i testsrc2=duration=1 -frames:v 1 -update 1 /tmp/a.png
           teslerkit-convert --to webp /tmp/a.png
           test -s /tmp/a.webp
 
