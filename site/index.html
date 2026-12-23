@@ -33,11 +33,11 @@ a { color: var(--link); } .soft { color: var(--soft); }
     <dt>Convert and compress</dt><dd>Pictures, video, sound, PDFs and Office files. See the new size of a picture before you save it.</dd>
   </dl>
   <h2>Install</h2>
-  <p>For Ubuntu and Kubuntu 24.04, Fedora 44 and 45, and Arch Linux, on GNOME, KDE Plasma, Sway or Hyprland with Wayland, or on XFCE, MATE or Cinnamon with X11. This is an early test version.</p>
+  <p>For Ubuntu and Kubuntu 24.04, Fedora 44 and 45, and Arch Linux, on GNOME, KDE Plasma, Sway or Hyprland with Wayland, or on XFCE, MATE or Cinnamon with X11. Works on Intel, AMD and 64-bit ARM computers, on Arch only on Intel and AMD. This is an early test version.</p>
   <p><a href="https://github.com/shriramumapathy/teslerkit/releases">Download the .deb file</a>, then run this in the folder where you saved it:</p>
-  <pre><code>sudo apt install ./teslerkit_*_amd64.deb</code></pre>
+  <pre><code>sudo apt install ./teslerkit_*_$(dpkg --print-architecture).deb</code></pre>
   <p>On Fedora 44 or 45, download the <code>.rpm</code>:</p>
-  <pre><code>sudo dnf install ./teslerkit-*.x86_64.rpm</code></pre>
+  <pre><code>sudo dnf install ./teslerkit-*.$(uname -m).rpm</code></pre>
   <p>On Arch Linux, download the <code>.pkg.tar.zst</code>:</p>
   <pre><code>sudo pacman -U ./teslerkit-*.pkg.tar.zst</code></pre>
   <p>Log out and back in, open TeslerKit and press <b>Turn On</b>. On Ubuntu, updates then arrive with the rest of the system.</p>

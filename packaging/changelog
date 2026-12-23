@@ -1,3 +1,10 @@
+teslerkit (0.12.0) noble; urgency=medium
+
+  * Packages for 64-bit ARM computers, for Ubuntu and Fedora.
+  * A notification service that does not answer no longer holds up a recording.
+
+ -- TeslerKit developers <noreply@teslerkit.invalid>  Wed, 23 Dec 2026 22:00:00 +0000
+
 teslerkit (0.11.0) noble; urgency=medium
 
   * A package for Arch Linux.

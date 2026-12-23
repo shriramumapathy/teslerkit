@@ -28,7 +28,7 @@ background removal for the camera.
 |---|---|---|
 | Desktops | GNOME on Wayland | KDE Plasma on Wayland (**built**, tested on the window managers of 5.27 and 6.8), Sway and Hyprland (**built**; Hyprland not yet run), XFCE, MATE and Cinnamon on X11 (**built**) |
 | Distros | Ubuntu 24.04 and newer | Fedora 44 and 45 (**built**), Arch (**built**). Flathub is on hold, see [FLATHUB.md](FLATHUB.md) |
-| Processors | x86-64 | ARM64 |
+| Processors | x86-64 | ARM64 (**built** for Ubuntu and Fedora). Tested on GitHub's ARM servers, not yet on a real desktop or a Raspberry Pi |
 
 ## 3. Features
 
@@ -224,6 +224,8 @@ timer for as long as the name exists, and calls `Stop()` when it is clicked.
   GNOME always copies the picture to the clipboard, and the extension lists it from there.
 - The portal's `Closed` signal ends the recording. Otherwise the last picture would be recorded
   forever after GNOME's own stop button is pressed.
+- The recorder waits at most 2 seconds for the notification service. One that never answers used to
+  stop it from starting.
 - The camera takes one test picture before the screen dialog, so a busy camera is known early.
 - On Fedora and Arch, `dbus-broker` starts the panel in a systemd unit of its own. The recorder and
   the watcher it starts stay in that unit, but they outlive the panel, because `dbus-broker` sets

@@ -1,6 +1,6 @@
 # Maintainer: TeslerKit developers <noreply@teslerkit.invalid>
 pkgname=teslerkit
-pkgver=0.11.0
+pkgver=0.12.0
 pkgrel=1
 pkgdesc='Clipboard history, screen recorder with a camera bubble, and offline file converter'
 arch=(x86_64)

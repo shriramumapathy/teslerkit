@@ -60,6 +60,8 @@ pub async fn withdraw(bus: &Connection) {
 
 const NOTIFY: (&str, &str) = ("org.freedesktop.Notifications", "/org/freedesktop/Notifications");
 
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(2);
+
 async fn send(bus: &Connection, title: &str, body: &str, actions: &[&str]) -> Result<u32> {
     let hints = std::collections::HashMap::<&str, zbus::wire::Variant<'_>>::new();
     let body = body.replace('&', "&amp;").replace('<', "&lt;");
@@ -69,16 +71,18 @@ async fn send(bus: &Connection, title: &str, body: &str, actions: &[&str]) -> Re
 }
 
 pub async fn notify(bus: &Connection, title: &str, body: &str) {
-    let _ = send(bus, title, body, &[]).await;
+    show(bus, title, body).await;
 }
 
-/// Shows a hint until it is hidden again.
+/// Shows a hint until it is hidden again. A stuck notification service must not hold up a recording.
 pub async fn show(bus: &Connection, title: &str, body: &str) -> Option<u32> {
-    send(bus, title, body, &[]).await.ok()
+    tokio::time::timeout(PATIENCE, send(bus, title, body, &[])).await.ok()?.ok()
 }
 
 pub async fn hide(bus: &Connection, id: u32) {
-    let _ = bus.call_method(Some(NOTIFY.0), NOTIFY.1, Some(NOTIFY.0), "CloseNotification", &(id,)).await;
+    let id = (id,);
+    let close = bus.call_method(Some(NOTIFY.0), NOTIFY.1, Some(NOTIFY.0), "CloseNotification", &id);
+    let _ = tokio::time::timeout(PATIENCE, close).await;
 }
 
 /// Shows a notification with one button. Returns whether it was pressed within a minute.

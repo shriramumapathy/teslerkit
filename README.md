@@ -9,19 +9,20 @@ The plan is in [docs/SPEC.md](docs/SPEC.md).
 
 ## Install
 
-Download the package from [Releases](https://github.com/shriramumapathy/teslerkit/releases), then run
-one of these in the folder where you saved it.
+Download the package from [Releases](https://github.com/shriramumapathy/teslerkit/releases). Most computers
+need the one with `amd64` or `x86_64` in its name. 64-bit ARM computers need `arm64` or `aarch64`. Then run
+one of these in the folder where you saved it. Each picks the right file for your processor.
 
 On Ubuntu, the `.deb`:
 
 ```bash
-sudo apt install ./teslerkit_0.11.0_amd64.deb
+sudo apt install "./teslerkit_0.12.0_$(dpkg --print-architecture).deb"
 ```
 
 On Fedora, the `.rpm`:
 
 ```bash
-sudo dnf install ./teslerkit-0.11.0-1.x86_64.rpm
+sudo dnf install "./teslerkit-0.12.0-1.$(uname -m).rpm"
 ```
 
 Fedora leaves out the program that makes MP4 videos. Recording and converting to MP4 or MKV need it,
@@ -36,8 +37,10 @@ With the full codecs from [RPM Fusion](https://rpmfusion.org) you do not need th
 On Arch Linux, bring the system up to date first (`sudo pacman -Syu`), then install the `.pkg.tar.zst`:
 
 ```bash
-sudo pacman -U ./teslerkit-0.11.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./teslerkit-0.12.0-1-x86_64.pkg.tar.zst
 ```
+
+There is no ARM package for Arch, because Arch itself only supports x86-64.
 
 On Fedora and Arch, TeslerKit does not update by itself yet. Download the new version when there is one.
 
@@ -187,6 +190,9 @@ tests also need `pandoc`, `ghostscript`, `libreoffice` and `poppler-utils`.
 ```bash
 cargo test && packaging/build-deb.sh
 ```
+
+`packaging/smoke-test.sh` uses the installed package on a virtual screen: clipboard, panel, recording and
+conversion. GitHub runs it on x86-64 and ARM for every change.
 
 ## Licence
 
