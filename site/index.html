@@ -25,7 +25,7 @@ a { color: var(--link); } .soft { color: var(--soft); }
 <div>
   <img src="icon.svg" alt="" width="72" height="72">
   <h1>Copy it, capture it, convert it.</h1>
-  <p>TeslerKit is one floating panel for Ubuntu, Kubuntu and Fedora. Everything you copy or record is in one list, and
+  <p>TeslerKit is one floating panel for Ubuntu, Kubuntu, Fedora and Arch. Everything you copy or record is in one list, and
   you can convert or compress any of it. Nothing leaves your computer.</p>
   <dl>
     <dt>Clipboard history</dt><dd>Press Super+Shift+C, type to search, Enter to paste. Copies that your password manager marks as secret are never saved.</dd>
@@ -33,11 +33,13 @@ a { color: var(--link); } .soft { color: var(--soft); }
     <dt>Convert and compress</dt><dd>Pictures, video, sound, PDFs and Office files. See the new size of a picture before you save it.</dd>
   </dl>
   <h2>Install</h2>
-  <p>For Ubuntu and Kubuntu 24.04 and Fedora 44 and 45, on GNOME, KDE Plasma, Sway or Hyprland with Wayland, or on XFCE, MATE or Cinnamon with X11. This is an early test version.</p>
+  <p>For Ubuntu and Kubuntu 24.04, Fedora 44 and 45, and Arch Linux, on GNOME, KDE Plasma, Sway or Hyprland with Wayland, or on XFCE, MATE or Cinnamon with X11. This is an early test version.</p>
   <p><a href="https://github.com/shriramumapathy/teslerkit/releases">Download the .deb file</a>, then run this in the folder where you saved it:</p>
   <pre><code>sudo apt install ./teslerkit_*_amd64.deb</code></pre>
   <p>On Fedora 44 or 45, download the <code>.rpm</code>:</p>
   <pre><code>sudo dnf install ./teslerkit-*.x86_64.rpm</code></pre>
+  <p>On Arch Linux, download the <code>.pkg.tar.zst</code>:</p>
+  <pre><code>sudo pacman -U ./teslerkit-*.pkg.tar.zst</code></pre>
   <p>Log out and back in, open TeslerKit and press <b>Turn On</b>. On Ubuntu, updates then arrive with the rest of the system.</p>
   <p class="soft">Free software under the GPL 3. <a href="https://github.com/shriramumapathy/teslerkit">Source code</a></p>
 </div>

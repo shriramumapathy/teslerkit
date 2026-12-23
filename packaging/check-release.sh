@@ -12,6 +12,10 @@ if ! head -1 packaging/changelog | grep -qF "($version)"; then
   echo "packaging/changelog has no entry for $version at the top." >&2
   exit 1
 fi
+if ! grep -qx "pkgver=$version" packaging/arch/PKGBUILD; then
+  echo "packaging/arch/PKGBUILD does not say $version." >&2
+  exit 1
+fi
 case "$version" in
   0.*) ;;
   *)

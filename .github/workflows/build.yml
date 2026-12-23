@@ -5,6 +5,9 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  # Arch changes all the time, so look for breaks even when nothing changes here.
+  schedule:
+    - cron: "23 4 * * 2"
 
 permissions:
   contents: read
@@ -133,9 +136,51 @@ jobs:
           teslerkit-convert --to webp /tmp/a.png
           test -s /tmp/a.webp
 
+  arch:
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 30
+    steps:
+      - name: Install tools and libraries
+        run: pacman -Syu --noconfirm --needed git rust gtk4 libadwaita sqlite gst-plugins-base namcap
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the package
+        run: |
+          # makepkg refuses to run as root. It gets its programs from the step above, so -d.
+          useradd -m builder
+          chown -R builder .
+          runuser -u builder -- env HOME=/home/builder packaging/build-arch.sh -d
+          namcap packaging/arch/PKGBUILD dist/*.pkg.tar.zst
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-arch
+          path: dist/*.pkg.tar.zst
+          if-no-files-found: error
+
+  arch-install:
+    needs: arch
+    runs-on: ubuntu-24.04
+    container: archlinux:base
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-arch
+          path: dist
+      - name: Install and use the package
+        run: |
+          pacman -Syu --noconfirm
+          pacman -U --noconfirm dist/*.pkg.tar.zst
+          teslerkit-record --version
+          ffmpeg -nostdin -v error -f lavfi -i testsrc2=duration=1 -frames:v 1 -update 1 /tmp/a.png
+          teslerkit-convert --to webp /tmp/a.png
+          test -s /tmp/a.webp
+
   release:
     if: github.ref_type == 'tag'
-    needs: [build, fedora-install]
+    needs: [build, fedora-install, arch-install]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Only this job may write, and it runs nothing from the repository.
@@ -154,11 +199,11 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           cd dist
-          sha256sum *.deb *.rpm > SHA256SUMS
+          sha256sum *.deb *.rpm *.pkg.tar.zst > SHA256SUMS
           # Everything before 1.0 is a test version.
           early=""
           case "$TAG" in v0.*) early="--prerelease" ;; esac
           # It already exists if the tag was made on GitHub's release page.
           gh release view "$TAG" > /dev/null 2>&1 ||
             gh release create "$TAG" --verify-tag $early --generate-notes --title "TeslerKit ${TAG#v}"
-          gh release upload "$TAG" *.deb *.rpm SHA256SUMS
+          gh release upload "$TAG" *.deb *.rpm *.pkg.tar.zst SHA256SUMS

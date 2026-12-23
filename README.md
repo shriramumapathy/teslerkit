@@ -1,7 +1,7 @@
 # TeslerKit
 
 Clipboard history, screenshots, a screen recorder with a camera bubble, and offline file conversion,
-for Ubuntu and Kubuntu 24.04+ and Fedora 44 and 45, on GNOME, KDE Plasma, Sway or Hyprland with Wayland, or on XFCE, MATE or Cinnamon with X11.
+for Ubuntu and Kubuntu 24.04+, Fedora 44 and 45, and Arch Linux, on GNOME, KDE Plasma, Sway or Hyprland with Wayland, or on XFCE, MATE or Cinnamon with X11.
 Named after Larry Tesler, who developed cut, copy and paste, and whose law says that every app has
 some complexity that cannot be removed, only moved. It should not be moved to you.
 
@@ -15,13 +15,13 @@ one of these in the folder where you saved it.
 On Ubuntu, the `.deb`:
 
 ```bash
-sudo apt install ./teslerkit_0.10.0_amd64.deb
+sudo apt install ./teslerkit_0.11.0_amd64.deb
 ```
 
 On Fedora, the `.rpm`:
 
 ```bash
-sudo dnf install ./teslerkit-0.10.0-1.x86_64.rpm
+sudo dnf install ./teslerkit-0.11.0-1.x86_64.rpm
 ```
 
 Fedora leaves out the program that makes MP4 videos. Recording and converting to MP4 or MKV need it,
@@ -32,6 +32,14 @@ sudo dnf install --allowerasing openh264
 ```
 
 With the full codecs from [RPM Fusion](https://rpmfusion.org) you do not need that.
+
+On Arch Linux, bring the system up to date first (`sudo pacman -Syu`), then install the `.pkg.tar.zst`:
+
+```bash
+sudo pacman -U ./teslerkit-0.11.0-1-x86_64.pkg.tar.zst
+```
+
+On Fedora and Arch, TeslerKit does not update by itself yet. Download the new version when there is one.
 
 Log out and back in. Open **TeslerKit** from your apps and press **Turn On**. After an update, log out
 and back in again.
@@ -146,7 +154,8 @@ you use. TeslerKit tells you if one is missing.
 | Word, Excel and PowerPoint files to PDF | `sudo apt install libreoffice` |
 | Word, Markdown, web pages and e-books into each other | `sudo apt install pandoc` |
 
-On Fedora, write `dnf` instead of `apt`.
+On Fedora, write `dnf` instead of `apt`. On Arch: `sudo pacman -S` with `ghostscript`,
+`libreoffice-fresh` or `pandoc-cli`.
 
 It works from a terminal too. `--help` lists the options:
 
@@ -162,14 +171,15 @@ power cut, open the panel: it finishes the job and lists the recording.
 ## Remove
 
 ```bash
-sudo apt remove teslerkit   # Fedora: sudo dnf remove teslerkit
+sudo apt remove teslerkit   # Fedora: sudo dnf remove teslerkit, Arch: sudo pacman -R teslerkit
 ```
 
 History stays in `~/.local/share/teslerkit` until you delete that folder.
 
 ## Build
 
-On Fedora, install what `.github/workflows/build.yml` lists and run `packaging/build-rpm.sh`. On Ubuntu:
+On Fedora, install what `.github/workflows/build.yml` lists and run `packaging/build-rpm.sh`. On Arch,
+commit your changes and run `packaging/build-arch.sh -s`. On Ubuntu:
 you need Rust 1.92 or newer, `libgtk-4-dev`, `libadwaita-1-dev`, `libsqlite3-dev`,
 `libgstreamer1.0-dev`, `ffmpeg` and `libvips-tools`. The
 tests also need `pandoc`, `ghostscript`, `libreoffice` and `poppler-utils`.

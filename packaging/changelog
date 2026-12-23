@@ -1,3 +1,12 @@
+teslerkit (0.11.0) noble; urgency=medium
+
+  * A package for Arch Linux.
+  * After starting a recording, one press of the shortcut opens the panel again.
+    It took two before.
+  * Name the right command for installing optional programs on Arch.
+
+ -- TeslerKit developers <noreply@teslerkit.invalid>  Wed, 23 Dec 2026 20:00:00 +0000
+
 teslerkit (0.10.0) noble; urgency=medium
 
   * A package for Fedora 44 and 45.

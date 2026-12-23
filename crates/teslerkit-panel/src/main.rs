@@ -170,6 +170,11 @@ impl Ui {
     fn start_capture(&self, args: &[String]) {
         match capture::start(args) {
             Ok(()) => {
+                // With a dialog open, only the dialog would close. The hidden window would stay, and
+                // the next press of the shortcut would close that instead of opening the panel.
+                if let Some(open) = self.window.visible_dialog() {
+                    open.force_close();
+                }
                 self.window.set_visible(false);
                 self.window.close();
             }

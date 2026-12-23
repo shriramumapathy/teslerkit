@@ -1,0 +1,43 @@
+# Maintainer: TeslerKit developers <noreply@teslerkit.invalid>
+pkgname=teslerkit
+pkgver=0.11.0
+pkgrel=1
+pkgdesc='Clipboard history, screen recorder with a camera bubble, and offline file converter'
+arch=(x86_64)
+url='https://github.com/shriramumapathy/teslerkit'
+license=(GPL-3.0-only)
+depends=(
+  ffmpeg glib2 glibc gst-libav gst-plugin-pipewire gst-plugins-bad gst-plugins-base
+  gst-plugins-good gst-plugins-ugly gstreamer gtk4 libadwaita libgcc libheif libvips python sqlite
+)
+makedepends=(cargo)
+optdepends=(
+  'gnome-shell: use it on GNOME'
+  'kwin: use it on KDE Plasma'
+  'sway: use it on Sway'
+  'hyprland: use it on Hyprland'
+  'ghostscript: make PDFs smaller'
+  'libreoffice-fresh: turn Office files into PDFs'
+  'pandoc-cli: convert Word, Markdown, web pages and e-books'
+  'python-gobject: check the sync of sound and picture'
+  'python-cairo: check the sync of sound and picture'
+)
+options=(!debug)
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=(SKIP)
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  cargo fetch --locked
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export CARGO_TARGET_DIR=target
+  cargo build --release --frozen
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  CARGO_TARGET_DIR=target packaging/install-files.sh "$pkgdir"
+}

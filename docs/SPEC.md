@@ -27,7 +27,7 @@ background removal for the camera.
 | | v1 | v2 |
 |---|---|---|
 | Desktops | GNOME on Wayland | KDE Plasma on Wayland (**built**, tested on the window managers of 5.27 and 6.8), Sway and Hyprland (**built**; Hyprland not yet run), XFCE, MATE and Cinnamon on X11 (**built**) |
-| Distros | Ubuntu 24.04 and newer | Fedora 44 and 45 (**built**), Arch. Flathub is on hold, see [FLATHUB.md](FLATHUB.md) |
+| Distros | Ubuntu 24.04 and newer | Fedora 44 and 45 (**built**), Arch (**built**). Flathub is on hold, see [FLATHUB.md](FLATHUB.md) |
 | Processors | x86-64 | ARM64 |
 
 ## 3. Features
@@ -225,8 +225,9 @@ timer for as long as the name exists, and calls `Stop()` when it is clicked.
 - The portal's `Closed` signal ends the recording. Otherwise the last picture would be recorded
   forever after GNOME's own stop button is pressed.
 - The camera takes one test picture before the screen dialog, so a busy camera is known early.
-- On systems where D-Bus starts services through systemd (Fedora, Arch), the recorder must be moved
-  out of the panel's unit, or it is killed when the panel exits. Solve before supporting those.
+- On Fedora and Arch, `dbus-broker` starts the panel in a systemd unit of its own. The recorder and
+  the watcher it starts stay in that unit, but they outlive the panel, because `dbus-broker` sets
+  `KillMode=process`. Checked with version 37 in a real systemd session.
 
 ### Recording rules learned from the prototype
 
@@ -271,7 +272,9 @@ the recording ones.
      but fails, so the recorder tries the encoder before the user picks a screen.
    - It is not signed. `dnf install` accepts a local file, plain `rpm` refuses it.
    - There is no repository for it yet, so it does not update by itself.
-4. Flathub is on hold, see [FLATHUB.md](FLATHUB.md). Its rules do not allow AI-written packaging.
+4. An Arch package, made from `packaging/arch/PKGBUILD`. Arch always has the newest libraries, so CI
+   also builds it every week, to hear about breaks before users do.
+5. Flathub is on hold, see [FLATHUB.md](FLATHUB.md). Its rules do not allow AI-written packaging.
 
 **Patents to settle before the launch (see [LAUNCH.md](LAUNCH.md)):** x264 is GPL, and H.264 and AAC may need
 patent licences in some countries. Depending on Ubuntu's own packages, as the prototype does,

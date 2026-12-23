@@ -33,26 +33,48 @@ pub fn openh264_help() -> String {
 /// The command that installs a package on this system.
 pub fn install_command(package: &str) -> String {
     let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
-    format!("sudo {} install {package}", if is_fedora(&release) { "dnf" } else { "apt" })
+    command_for(&release, package)
 }
 
-fn is_fedora(release: &str) -> bool {
+fn command_for(release: &str, package: &str) -> String {
+    if is_like(release, "fedora") {
+        return format!("sudo dnf install {package}");
+    }
+    if is_like(release, "arch") {
+        let package = match package {
+            "pandoc" => "pandoc-cli",
+            "libreoffice" => "libreoffice-fresh",
+            same => same,
+        };
+        return format!("sudo pacman -S {package}");
+    }
+    format!("sudo apt install {package}")
+}
+
+/// Whether the system is this one or was made from it.
+fn is_like(release: &str, system: &str) -> bool {
     release
         .lines()
         .filter_map(|line| line.strip_prefix("ID=").or(line.strip_prefix("ID_LIKE=")))
         .flat_map(|names| names.trim_matches('"').split(' '))
-        .any(|name| name == "fedora")
+        .any(|name| name == system)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{decide, is_fedora};
+    use super::{command_for, decide};
 
     #[test]
-    fn recognises_fedora_and_its_relatives() {
-        assert!(is_fedora("NAME=\"Fedora Linux\"\nID=fedora\n"));
-        assert!(is_fedora("ID=nobara\nID_LIKE=\"rhel centos fedora\""));
-        assert!(!is_fedora("ID=ubuntu\nID_LIKE=debian\nHOME_URL=fedora"));
+    fn names_the_right_install_command() {
+        for (release, command) in [
+            ("NAME=\"Fedora Linux\"\nID=fedora\n", "sudo dnf install pandoc"),
+            ("ID=nobara\nID_LIKE=\"rhel centos fedora\"", "sudo dnf install pandoc"),
+            ("ID=arch\nHOME_URL=\"https://archlinux.org/\"", "sudo pacman -S pandoc-cli"),
+            ("ID=\"endeavouros\"\nID_LIKE=\"arch\"", "sudo pacman -S pandoc-cli"),
+            ("ID=ubuntu\nID_LIKE=debian\nHOME_URL=fedora", "sudo apt install pandoc"),
+        ] {
+            assert_eq!(command_for(release, "pandoc"), command);
+        }
     }
 
     #[test]
