@@ -27,7 +27,7 @@ background removal for the camera.
 | | v1 | v2 |
 |---|---|---|
 | Desktops | GNOME on Wayland | KDE Plasma on Wayland (**built**, tested on 5.27 only), Sway and Hyprland (**built**; Hyprland not yet run), XFCE, MATE and Cinnamon on X11 (**built**) |
-| Distros | Ubuntu 24.04 and newer | Any, through Flathub, AUR and an RPM repo |
+| Distros | Ubuntu 24.04 and newer | Fedora and Arch packages. Flathub is on hold, see [FLATHUB.md](FLATHUB.md) |
 | Processors | x86-64 | ARM64 |
 
 ## 3. Features
@@ -266,7 +266,7 @@ the recording ones.
 
 1. A `.deb` that also registers our signed apt repository, so updates arrive with the system's.
 2. The signing key is kept offline. CI signs with a subkey that can be revoked.
-3. Flathub in v2, with the extension published separately on extensions.gnome.org.
+3. Flathub is on hold, see [FLATHUB.md](FLATHUB.md). Its rules do not allow AI-written packaging.
 
 **Patents to settle before the launch (see [LAUNCH.md](LAUNCH.md)):** x264 is GPL, and H.264 and AAC may need
 patent licences in some countries. Depending on Ubuntu's own packages, as the prototype does,
