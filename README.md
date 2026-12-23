@@ -100,3 +100,8 @@ Needs Rust 1.92 or newer, `libgtk-4-dev`, `libadwaita-1-dev`, `libsqlite3-dev`,
 ```bash
 cargo test && packaging/build-deb.sh
 ```
+
+## Licence
+
+Copyright (C) 2026 the TeslerKit authors. Free software under the
+[GNU General Public License, version 3](LICENSE). It comes without any warranty.

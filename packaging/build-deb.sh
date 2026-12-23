@@ -20,6 +20,8 @@ install -Dm644 -t "$ext" extension/metadata.json extension/extension.js
 # System-wide extensions read their settings schema from the system directory.
 install -Dm644 -t "$root/usr/share/glib-2.0/schemas" extension/schemas/*.xml packaging/*.gschema.xml
 
+install -Dm644 packaging/copyright "$root/usr/share/doc/teslerkit/copyright"
+
 # Work out library versions from the binaries themselves.
 mkdir -p "$root/debian"
 printf 'Source: teslerkit\n\nPackage: teslerkit\nArchitecture: any\n' > "$root/debian/control"

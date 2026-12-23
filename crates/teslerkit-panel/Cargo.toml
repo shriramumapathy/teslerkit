@@ -2,6 +2,8 @@
 name = "teslerkit-panel"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }

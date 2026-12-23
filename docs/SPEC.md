@@ -210,5 +210,5 @@ avoids shipping the codecs ourselves. This needs a proper check.
 
 1. Icon and domain, and a trademark check of the name. If the domain is not teslerkit.dev, the
    `dev.teslerkit` identifiers must change before the first public release.
-2. Open source or not, and under which licence.
+2. ~~Licence.~~ Decided: open source, GPL 3.
 3. Free, paid or donation-based.
