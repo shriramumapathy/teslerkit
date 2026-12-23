@@ -1,0 +1,14 @@
+[package]
+name = "teslerkit-record"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow = "1"
+ashpd = { version = "0.14", features = ["screencast", "screenshot"] }
+clap = { version = "4", features = ["derive"] }
+ctrlc = { version = "3", features = ["termination"] }
+gst = { package = "gstreamer", version = "0.25" }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "macros"] }
+futures-util = { version = "0.3", default-features = false }
+zbus = { version = "6", default-features = false, features = ["tokio", "service", "proxy"] }

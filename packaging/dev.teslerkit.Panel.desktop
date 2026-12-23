@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=TeslerKit
+Comment=Clipboard history and file tools
+Exec=teslerkit-panel %U
+Icon=edit-paste
+Categories=Utility;GTK;
+DBusActivatable=true

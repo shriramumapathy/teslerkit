@@ -1,1 +1,102 @@
-# teslerkit
+# TeslerKit
+
+Clipboard history, screenshots, a screen recorder with a camera bubble, and offline file conversion, for Ubuntu 24.04+ on GNOME.
+Named after Larry Tesler, who developed cut, copy and paste, and whose law says that every app has
+some complexity that cannot be removed, only moved. It should not be moved to you.
+
+The plan is in [docs/SPEC.md](docs/SPEC.md).
+
+## Install
+
+```bash
+sudo apt install ./teslerkit_0.4.0_amd64.deb
+```
+
+Log out and back in. Open **TeslerKit** from your apps and press **Turn On**. After an update, log out
+and back in again.
+
+Coming from Satchel 0.3 or older? Installing this replaces it and keeps your history. Turn it on
+again, and set your shortcut and recording options again if you had changed them.
+
+## Keys
+
+| Key | Does |
+|---|---|
+| Super+Shift+C | Open or close. Change it in Preferences |
+| Enter | Paste the selected item |
+| Shift+Enter | Copy it without pasting |
+| Ctrl+P | Pin or unpin |
+| Ctrl+E | Convert or compress it |
+| Shift+Delete | Delete |
+| Esc | Close |
+
+## Test checklist
+
+**Clipboard**
+
+1. Copy some text and an image, then press **Super+Shift+C**. Both are listed.
+2. Click another window. The panel stays on top.
+3. Type to search, press **Enter**. The item is pasted into the window you were in.
+4. Copy a password from your password manager. It is **not** listed.
+5. Open the ⋮ menu next to an item and choose **Never Save From …**. New copies from that app are
+   not listed, even after you close it.
+6. Use it for a few days. Note anything that is missing, slow or in the way.
+**Recording**
+
+7. Press **Screenshot** in the panel and pick an area. It appears in the list, labelled
+   "Screenshot". So does one taken with PrtSc.
+8. Press **Record…**. Your camera is listed by name. Try another position and size, record for a
+   minute, then click the red timer in the top bar. The recording is in the list and in Videos.
+9. Watch it. You should see yourself, and hear both your voice and the computer's sound.
+10. Start a video call, then record with the camera on. TeslerKit says the camera is not available
+    and offers to record without it.
+11. Press **Shift+Delete** on a recording. It asks whether the file should go to the trash too.
+
+Recording also works from a terminal. **Ctrl+C** stops it, and `--help` lists the options:
+
+```bash
+teslerkit-record
+```
+
+12. Measure sync. Choose your main screen in the dialog. **The screen flashes every 3 seconds, so
+    skip this if you are sensitive to flashing.** Add `--seconds 60` for a quick run.
+
+```bash
+teslerkit-synctest --seconds 600 --period 3
+```
+
+**Convert and compress**
+
+13. Drag a photo from Files onto the panel. Move the quality slider: the new size is shown before
+    you convert. The result is next to the original, which is unchanged.
+14. Drop a video and turn on **Limit File Size**. The result is under that size.
+15. Close the panel during a long job. It carries on and tells you when it is done.
+16. Try files from your phone, such as HEIC photos and MOV videos.
+
+It works from a terminal too. `--help` lists the options:
+
+```bash
+teslerkit-convert --to jpg photo.heic
+```
+
+## If a recording is cut off
+
+TeslerKit writes an MKV file while recording and turns it into an MP4 at the end. After a crash or
+power cut, open the panel: it finishes the job and lists the recording.
+
+## Remove
+
+```bash
+sudo apt remove teslerkit
+```
+
+History stays in `~/.local/share/teslerkit` until you delete that folder.
+
+## Build
+
+Needs Rust 1.92 or newer, `libgtk-4-dev`, `libadwaita-1-dev`, `libsqlite3-dev`,
+`libgstreamer1.0-dev`, `ffmpeg` and `libvips-tools`.
+
+```bash
+cargo test && packaging/build-deb.sh
+```

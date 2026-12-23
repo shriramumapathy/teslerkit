@@ -1,0 +1,337 @@
+//! The GStreamer graph. Every source is timed by one monotonic clock, which is what
+//! keeps screen, camera and sound together over long recordings.
+use anyhow::{bail, Context, Result};
+use gst::prelude::*;
+use std::{
+    os::fd::{IntoRawFd, OwnedFd},
+    path::{Path, PathBuf},
+};
+
+pub const FAKE_CAMERA: &str = "fake";
+
+/// A PipeWire stream. Each connection needs its own descriptor; None means the default server.
+pub struct Screen {
+    pub node: u32,
+    pub fd: Option<OwnedFd>,
+    pub size_fd: Option<OwnedFd>,
+}
+
+pub struct Settings {
+    pub screen: Screen,
+    pub camera: Option<String>,
+    pub bubble: Bubble,
+    pub mic: bool,
+    pub system_audio: bool,
+    pub fps: u32,
+    /// Always Matroska: it stays playable if the recording is cut off.
+    pub output: PathBuf,
+}
+
+const LIVE: &str = "force-live=true min-upstream-latency=100000000";
+
+/// Every picture is converted to this once, before mixing. It is also what the encoder wants.
+const YUV: &str =
+    "video/x-raw,format=I420,colorimetry=bt709,chroma-site=mpeg2,pixel-aspect-ratio=1/1";
+
+const SOUND: &str = "audio/x-raw,format=F32LE,rate=48000,channels=2,layout=interleaved";
+
+#[derive(Clone, Copy, Debug, PartialEq, clap::ValueEnum)]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, clap::ValueEnum)]
+pub enum BubbleSize {
+    Small,
+    Medium,
+    Large,
+}
+
+#[derive(Clone, Copy)]
+pub struct Bubble {
+    pub corner: Corner,
+    pub size: BubbleSize,
+}
+
+impl Bubble {
+    /// Returns (x, y, side) of the square camera picture on a screen of this size.
+    fn place(self, width: i32, height: i32) -> (i32, i32, i32) {
+        let share = match self.size {
+            BubbleSize::Small => 7,
+            BubbleSize::Medium => 5,
+            BubbleSize::Large => 3,
+        };
+        let side = (height / share).max(120).min(height).min(width) & !1;
+        let margin = (height / 40).min(width - side).min(height - side);
+        let (right, bottom) = (width - side - margin, height - side - margin);
+        match self.corner {
+            Corner::TopLeft => (margin, margin, side),
+            Corner::TopRight => (right, margin, side),
+            Corner::BottomLeft => (margin, bottom, side),
+            Corner::BottomRight => (right, bottom, side),
+        }
+    }
+}
+
+fn describe(s: &Settings, (w, h): (i32, i32)) -> String {
+    // The mixers are forced live so they always follow the clock: a still screen or a silent
+    // or late source gets filled in, instead of holding up everything else. They start before
+    // their sources do, so both output formats are pinned: a change would break the file.
+    let mut d = format!(
+        "compositor name=mix background=black {LIVE} \
+             sink_0::zorder=0 sink_0::width={w} sink_0::height={h} sink_0::sizing-policy=keep-aspect-ratio \
+           ! {YUV},width={w},height={h},framerate={fps}/1 \
+           ! queue max-size-time=2000000000 max-size-bytes=0 max-size-buffers=0 \
+           ! x264enc tune=zerolatency speed-preset=veryfast pass=qual quantizer=23 key-int-max={gop} \
+           ! video/x-h264,profile=high ! queue ! mux. \
+         matroskamux name=mux ! filesink name=file \
+         pipewiresrc name=screen do-timestamp=true keepalive-time=500 \
+           ! queue leaky=downstream max-size-buffers=3 ! videoconvert n-threads=2 ! {YUV} ! mix.sink_0 ",
+        fps = s.fps,
+        gop = s.fps * 2,
+    );
+    if let Some(cam) = &s.camera {
+        let (_, _, size) = s.bubble.place(w, h);
+        d += if cam == FAKE_CAMERA {
+            "videotestsrc is-live=true pattern=smpte ! video/x-raw,width=1280,height=720,framerate=30/1"
+        } else {
+            "v4l2src name=camera ! capsfilter caps=\"image/jpeg,width=[640,1280],framerate=[24/1,60/1];\
+             video/x-raw,width=[320,1280],framerate=[15/1,60/1];image/jpeg;video/x-raw\" ! decodebin"
+        };
+        d += &format!(
+            " ! queue leaky=downstream max-size-buffers=3 ! aspectratiocrop aspect-ratio=1/1 \
+              ! videoconvertscale ! {YUV},width={size},height={size} ! mix.sink_1 "
+        );
+    }
+    if s.mic || s.system_audio {
+        d += &format!("audiomixer name=sound {LIVE} alignment-threshold=20000000 discont-wait=500000000 \
+              ! {SOUND} \
+              ! audioconvert ! avenc_aac bitrate=160000 ! aacparse ! queue ! mux. ");
+    }
+    for (on, device) in [(s.mic, "@DEFAULT_SOURCE@"), (s.system_audio, "@DEFAULT_MONITOR@")] {
+        if on {
+            // Sound cards run slightly fast or slow. Counting samples would let sound drift from
+            // the picture, so each buffer is stamped by the clock and the mixer corrects any
+            // error above its alignment threshold. The sound server does the rate conversion.
+            d += &format!(
+                "pulsesrc device={device} provide-clock=false slave-method=re-timestamp \
+                   client-name=TeslerKit ! {SOUND} ! queue max-size-time=2000000000 ! sound. "
+            );
+        }
+    }
+    d
+}
+
+fn connect(element: &gst::Element, node: u32, fd: &Option<OwnedFd>) -> Result<()> {
+    element.set_property("path", node.to_string());
+    if let Some(fd) = fd {
+        // pipewiresrc copies the descriptor only when it starts, so this one is left open
+        // for the life of the process.
+        element.set_property("fd", fd.try_clone()?.into_raw_fd());
+    }
+    Ok(())
+}
+
+/// Reads one frame to learn the true pixel size, which the portal does not report when the
+/// display is scaled. A file cannot change resolution, so it has to be known up front.
+fn frame_size(screen: &Screen) -> Result<(i32, i32)> {
+    let src = gst::ElementFactory::make("pipewiresrc").property("num-buffers", 1i32).build()?;
+    connect(&src, screen.node, &screen.size_fd)?;
+    let sink = gst::ElementFactory::make("fakesink").build()?;
+    let pipe = gst::Pipeline::new();
+    pipe.add_many([&src, &sink])?;
+    src.link_filtered(&sink, &gst::Caps::new_empty_simple("video/x-raw"))?;
+    let _ = pipe.set_state(gst::State::Playing);
+    let done = pipe.bus().context("pipeline has no bus")?.timed_pop_filtered(
+        gst::ClockTime::from_seconds(10),
+        &[gst::MessageType::Eos, gst::MessageType::Error],
+    );
+    let caps = sink.static_pad("sink").and_then(|p| p.current_caps());
+    let _ = pipe.set_state(gst::State::Null);
+    if let Some(gst::MessageView::Error(e)) = done.as_ref().map(|m| m.view()) {
+        bail!("could not read the screen: {}", e.error());
+    }
+    let caps = caps.context("the screen sent no picture")?;
+    let frame = caps.structure(0).context("empty caps")?;
+    let even = |v: i32| v.max(2) & !1;
+    Ok((even(frame.get("width")?), even(frame.get("height")?)))
+}
+
+pub fn build(s: &Settings) -> Result<gst::Pipeline> {
+    let size = frame_size(&s.screen)?;
+    build_sized(s, size)
+}
+
+fn build_sized(s: &Settings, size: (i32, i32)) -> Result<gst::Pipeline> {
+    let pipe = gst::parse::launch(&describe(s, size))?
+        .downcast::<gst::Pipeline>()
+        .ok()
+        .context("not a pipeline")?;
+    pipe.use_clock(Some(&gst::SystemClock::obtain()));
+    let get = |name: &str| pipe.by_name(name).with_context(|| format!("missing {name}"));
+
+    get("file")?.set_property("location", s.output.to_str().context("output path is not UTF-8")?);
+    connect(&get("screen")?, s.screen.node, &s.screen.fd)?;
+    if let Some(cam) = s.camera.as_deref().filter(|c| *c != FAKE_CAMERA) {
+        get("camera")?.set_property("device", cam);
+    }
+    if s.camera.is_some() {
+        let pad = get("mix")?.static_pad("sink_1").context("missing camera pad")?;
+        let (x, y, size) = s.bubble.place(size.0, size.1);
+        pad.set_property("xpos", x);
+        pad.set_property("ypos", y);
+        pad.set_property("width", size);
+        pad.set_property("height", size);
+        pad.set_property("zorder", 1u32);
+    }
+    Ok(pipe)
+}
+
+/// Takes one picture, so a busy camera is noticed before the user picks a screen.
+pub fn camera_works(device: &str) -> bool {
+    let run = || -> Result<bool> {
+        let pipe = gst::parse::launch("v4l2src name=camera num-buffers=1 ! fakesink sync=false")?;
+        let bin = pipe.downcast_ref::<gst::Bin>().context("not a pipeline")?;
+        bin.by_name("camera").context("no camera")?.set_property("device", device);
+        let started = pipe.set_state(gst::State::Playing).is_ok();
+        let end = pipe.bus().context("no bus")?.timed_pop_filtered(
+            gst::ClockTime::from_seconds(if started { 5 } else { 0 }),
+            &[gst::MessageType::Eos, gst::MessageType::Error],
+        );
+        pipe.set_state(gst::State::Null)?;
+        Ok(end.is_some_and(|m| m.type_() == gst::MessageType::Eos))
+    };
+    run().unwrap_or(false)
+}
+
+/// Repackages a finished recording as MP4 without touching picture or sound.
+pub fn remux(from: &Path, to: &Path) -> Result<()> {
+    let pipe = gst::parse::launch(
+        "filesrc name=in ! matroskademux name=d  mp4mux name=mux faststart=true ! filesink name=out",
+    )?;
+    let pipe = pipe.downcast::<gst::Pipeline>().ok().context("not a pipeline")?;
+    let get = |name: &str| pipe.by_name(name).with_context(|| format!("missing {name}"));
+    get("in")?.set_property("location", from.to_str().context("path is not UTF-8")?);
+    get("out")?.set_property("location", to.to_str().context("path is not UTF-8")?);
+    let mux = get("mux")?.downgrade();
+    let weak = pipe.downgrade();
+    get("d")?.connect_pad_added(move |_, pad| {
+        let (Some(pipe), Some(mux)) = (weak.upgrade(), mux.upgrade()) else { return };
+        let sink = if pad.name().starts_with("video") { "video_%u" } else { "audio_%u" };
+        // An unlinked stream surfaces as an error on the bus, which fails the whole step.
+        // No parsers here: h264parse drops timestamps, and the streams are already framed.
+        let _ = (|| -> Result<()> {
+            let queue = gst::ElementFactory::make("queue")
+                .property("max-size-time", 0u64)
+                .property("max-size-buffers", 0u32)
+                .property("max-size-bytes", 32u32 << 20)
+                .build()?;
+            pipe.add(&queue)?;
+            queue.link_pads(None, &mux, Some(sink))?;
+            queue.sync_state_with_parent()?;
+            pad.link(&queue.static_pad("sink").context("no pad")?)?;
+            Ok(())
+        })();
+    });
+    pipe.set_state(gst::State::Playing)?;
+    let end = pipe.bus().context("pipeline has no bus")?.timed_pop_filtered(
+        gst::ClockTime::NONE,
+        &[gst::MessageType::Eos, gst::MessageType::Error],
+    );
+    pipe.set_state(gst::State::Null)?;
+    match end.as_ref().map(|m| m.view()) {
+        Some(gst::MessageView::Eos(_)) => Ok(()),
+        Some(gst::MessageView::Error(e)) => bail!("{}", e.error()),
+        _ => bail!("no answer"),
+    }
+}
+
+/// Ends the file after the mixers, so a frozen screen or an unplugged camera cannot
+/// prevent it from being saved.
+pub fn finish(pipe: &gst::Pipeline) {
+    for name in ["mix", "sound"] {
+        if let Some(pad) = pipe.by_name(name).and_then(|m| m.static_pad("src")) {
+            pad.push_event(gst::event::Eos::new());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::ValueEnum;
+
+    const BUBBLE: Bubble = Bubble { corner: Corner::BottomRight, size: BubbleSize::Medium };
+
+    #[test]
+    fn bubble_stays_on_screen() {
+        for (w, h) in [(1920, 1080), (3840, 2160), (300, 1000), (100, 90), (2, 2)] {
+            for corner in Corner::value_variants() {
+                for size in BubbleSize::value_variants() {
+                    let (x, y, s) = Bubble { corner: *corner, size: *size }.place(w, h);
+                    assert!(x >= 0 && y >= 0 && x + s <= w && y + s <= h, "{w}x{h} {corner:?}");
+                }
+            }
+        }
+        let (x, y, _) = Bubble { corner: Corner::TopLeft, ..BUBBLE }.place(1920, 1080);
+        assert!(x < 960 && y < 540);
+    }
+
+    #[test]
+    fn every_source_combination_builds() {
+        gst::init().unwrap();
+        for n in 0..8 {
+            let settings = Settings {
+                screen: Screen { node: 1, fd: None, size_fd: None },
+                camera: (n & 1 > 0).then(|| FAKE_CAMERA.into()),
+                bubble: BUBBLE,
+                mic: n & 2 > 0,
+                system_audio: n & 4 > 0,
+                fps: 30,
+                output: "/tmp/unused.mkv".into(),
+            };
+            build_sized(&settings, (1920, 1080)).unwrap();
+        }
+    }
+
+    #[test]
+    fn repackaging_keeps_every_frame() {
+        gst::init().unwrap();
+        let dir = std::env::temp_dir().join(format!("teslerkit-remux-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mkv, mp4) = (dir.join("a.mkv"), dir.join("a.mp4"));
+        let run = |text: String| {
+            let pipe = gst::parse::launch(&text).unwrap();
+            pipe.set_state(gst::State::Playing).unwrap();
+            let kinds = [gst::MessageType::Eos, gst::MessageType::Error];
+            let end = pipe.bus().unwrap().timed_pop_filtered(gst::ClockTime::NONE, &kinds).unwrap();
+            assert_eq!(end.type_(), gst::MessageType::Eos, "{end:?}");
+            let frames = pipe.downcast_ref::<gst::Bin>().and_then(|b| b.by_name("sink")).map(|s| {
+                s.property::<gst::Structure>("stats").get::<u64>("rendered").unwrap()
+            });
+            pipe.set_state(gst::State::Null).unwrap();
+            frames
+        };
+        run(format!(
+            "matroskamux name=m ! filesink location={} \
+             videotestsrc num-buffers=90 ! {YUV},width=320,height=180,framerate=30/1 \
+               ! x264enc tune=zerolatency ! m. \
+             audiotestsrc num-buffers=130 ! {SOUND} ! audioconvert ! avenc_aac ! aacparse ! m.",
+            mkv.display()
+        ));
+        remux(&mkv, &mp4).unwrap();
+        let count = |stream: &str| {
+            run(format!(
+                "filesrc location={} ! qtdemux name=d d.{stream} ! queue ! fakesink name=sink sync=false",
+                mp4.display()
+            ))
+        };
+        assert_eq!(count("video_0"), Some(90));
+        assert!(count("audio_0").unwrap() > 100);
+        assert!(remux(&dir.join("missing.mkv"), &dir.join("b.mp4")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

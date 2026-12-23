@@ -1,0 +1,288 @@
+//! Converts or compresses one file. Prints "progress <percent>" while working, then
+//! "saved <path>" or, with --estimate, "size <bytes>".
+mod media;
+
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use clap::Parser;
+use media::{Format, Info, Kind, Level};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    os::unix::fs::symlink,
+    path::{Path, PathBuf},
+    process::{Command, ExitCode, Stdio},
+    sync::Mutex,
+};
+
+#[derive(Parser)]
+#[command(version, about = "Convert or compress a picture, video or sound file. The original is never changed.")]
+struct Args {
+    input: PathBuf,
+    /// Format of the result
+    #[arg(long, value_enum)]
+    to: Format,
+    /// Pictures: 1 to 100
+    #[arg(long, default_value_t = 80, value_parser = clap::value_parser!(u8).range(1..=100))]
+    quality: u8,
+    /// Video and sound
+    #[arg(long, value_enum, default_value = "balanced")]
+    level: Level,
+    /// Video: keep the result under this many megabytes
+    #[arg(long, value_name = "MB", value_parser = clap::value_parser!(u32).range(1..=100_000))]
+    fit: Option<u32>,
+    /// Pictures: remove location, camera and other details
+    #[arg(long)]
+    strip: bool,
+    /// Folder for the result [default: next to the original]
+    #[arg(long)]
+    output_dir: Option<PathBuf>,
+    /// Only print how big the result would be
+    #[arg(long)]
+    estimate: bool,
+}
+
+#[derive(Default)]
+struct State {
+    child: Option<u32>,
+    cancelled: bool,
+}
+
+static STATE: Mutex<State> = Mutex::new(State { child: None, cancelled: false });
+
+fn state() -> std::sync::MutexGuard<'static, State> {
+    STATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Deletes the unfinished result and helper files however the job ends.
+struct Workspace {
+    temp: PathBuf,
+    partial: PathBuf,
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.partial);
+        let _ = fs::remove_dir_all(&self.temp);
+    }
+}
+
+fn main() -> ExitCode {
+    let args = Args::parse();
+    let handler = ctrlc::set_handler(|| {
+        let mut s = state();
+        s.cancelled = true;
+        if let Some(pid) = s.child {
+            // Not a polite request: a stuck FFmpeg ignores those, and the result is deleted anyway.
+            let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+        }
+    });
+    let result = handler.context("could not set up cancelling").and_then(|()| run(&args));
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) if state().cancelled => ExitCode::from(130),
+        Err(e) => {
+            eprintln!("Error: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The reader may be gone: the panel can close while a job goes on.
+fn say(line: &str) {
+    let mut out = std::io::stdout();
+    let _ = writeln!(out, "{line}").and_then(|()| out.flush());
+}
+
+fn run(args: &Args) -> Result<()> {
+    let input = fs::canonicalize(&args.input)
+        .with_context(|| format!("could not open {}", args.input.display()))?;
+    ensure!(input.is_file(), "{} is not a file", input.display());
+    let before = fs::metadata(&input)?.len();
+    ensure!(before > 0, "this file is empty");
+
+    let pid = std::process::id();
+    let temp = std::env::temp_dir().join(format!("teslerkit-convert-{pid}"));
+    let folder = match &args.output_dir {
+        _ if args.estimate => temp.clone(),
+        Some(dir) => {
+            fs::create_dir_all(dir)?;
+            fs::canonicalize(dir)?
+        }
+        // Not the canonical path: a link's own folder is where the user is looking.
+        None => std::path::absolute(&args.input)?.parent().context("no folder")?.to_owned(),
+    };
+    let extension = args.to.extension();
+    let work = Workspace { partial: folder.join(format!(".teslerkit-{pid}.{extension}")), temp };
+    fs::create_dir(&work.temp).context("could not create a temporary folder")?;
+
+    match args.to.kind() {
+        Kind::Image => image(&input, args, &work)?,
+        _ => media(&input, args, &work)?,
+    }
+    ensure!(!state().cancelled, "cancelled");
+    let after = fs::metadata(&work.partial).context("nothing was written")?.len();
+    ensure!(after > 0, "nothing was written");
+    if args.estimate {
+        say(&format!("size {after}"));
+        return Ok(());
+    }
+    let same = args.input.extension().is_some_and(|e| args.to.is(&e.to_string_lossy()));
+    if same && after >= before {
+        bail!("the result would not be smaller, so nothing was saved");
+    }
+    let stem = args.input.file_stem().context("no file name")?.to_string_lossy().into_owned();
+    let saved = keep(&work.partial, &folder, &stem, if same { " (smaller)" } else { "" }, extension)?;
+    say(&format!("saved {}", saved.display()));
+    Ok(())
+}
+
+/// Moves the result to a free name. Never replaces a file, even one that appears meanwhile.
+fn keep(partial: &Path, folder: &Path, stem: &str, suffix: &str, extension: &str) -> Result<PathBuf> {
+    for n in 1..10_000 {
+        let number = if n == 1 { String::new() } else { format!(" {n}") };
+        let target = folder.join(format!("{stem}{suffix}{number}.{extension}"));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&target) {
+            Ok(_) => {
+                if let Err(e) = fs::rename(partial, &target) {
+                    let _ = fs::remove_file(&target);
+                    return Err(e).context("could not save the result");
+                }
+                return Ok(target);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e).context("could not save the result"),
+        }
+    }
+    bail!("too many files with this name")
+}
+
+fn image(input: &Path, args: &Args, work: &Workspace) -> Result<()> {
+    // libvips reads brackets in names as options, so only give it names without any.
+    let link = work.temp.join("input");
+    symlink(input, &link)?;
+    let made = work.temp.join(format!("out.{}", args.to.extension()));
+    let mut cmd = program("vips");
+    cmd.current_dir(&work.temp).args(["autorot", "input"]);
+    cmd.arg(format!(
+        "out.{}{}",
+        args.to.extension(),
+        media::vips_options(args.to, args.quality, args.strip)
+    ));
+    execute(cmd, None)?;
+    if made != work.partial {
+        fs::copy(&made, &work.partial).map_err(|e| explain(&e.to_string()))?;
+    }
+    Ok(())
+}
+
+fn media(input: &Path, args: &Args, work: &Workspace) -> Result<()> {
+    let info = media::probe(input)?;
+    let Some(limit) = args.fit.filter(|_| args.to.kind() == Kind::Video && args.to != Format::Gif)
+    else {
+        let options = media::ffmpeg_args(args.to, args.level, &info, None)?;
+        return ffmpeg(input, options, Some(&work.partial), &info, work, (0.0, 1.0));
+    };
+    let limit = limit as u64 * 1_000_000;
+    let seconds = info.seconds.context("the length of this video is unknown")?;
+    let mut target = limit;
+    let mut tallest = u32::MAX;
+    for _ in 0..5 {
+        let mut plan = media::budget(target, &info, seconds)?;
+        plan.height = plan.height.min(tallest);
+        // The first pass only measures. It is the quicker one.
+        let first = media::ffmpeg_args(args.to, args.level, &info, Some((plan, 1)))?;
+        ffmpeg(input, first, None, &info, work, (0.0, 0.35))?;
+        let second = media::ffmpeg_args(args.to, args.level, &info, Some((plan, 2)))?;
+        ffmpeg(input, second, Some(&work.partial), &info, work, (0.35, 0.65))?;
+        let size = fs::metadata(&work.partial)?.len();
+        if size <= limit {
+            return Ok(());
+        }
+        let smaller = media::HEIGHTS.into_iter().find(|h| *h < plan.height);
+        match smaller {
+            // Far too big means the encoder is at its lowest quality for this picture size.
+            Some(height) if size > limit / 4 * 5 => tallest = height,
+            // Near misses happen now and then; aim lower by as much as it overshot.
+            _ => target = (target as f64 * limit as f64 / size as f64 * 0.97) as u64,
+        }
+    }
+    bail!("could not make this video small enough")
+}
+
+/// Runs FFmpeg, reporting progress within the (start, share) of the whole job.
+fn ffmpeg(
+    input: &Path,
+    options: Vec<String>,
+    output: Option<&Path>,
+    info: &Info,
+    work: &Workspace,
+    part: (f64, f64),
+) -> Result<()> {
+    let mut cmd = program("ffmpeg");
+    cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1", "-i"]);
+    // Two-pass statistics are written to the current folder.
+    cmd.arg(media::file_arg(input)?).args(options).current_dir(&work.temp);
+    match output {
+        Some(path) => cmd.arg(media::file_arg(path)?),
+        None => cmd.args(["-f", "null", "-"]),
+    };
+    execute(cmd, info.seconds.map(|s| (s, part)))
+}
+
+/// Lower priority, so the desktop stays responsive during long jobs.
+fn program(name: &str) -> Command {
+    let mut cmd = Command::new("nice");
+    cmd.args(["-n", "10", name]);
+    cmd
+}
+
+fn execute(mut cmd: Command, progress: Option<(f64, (f64, f64))>) -> Result<()> {
+    let mut child = {
+        // Held while starting, so a cancel cannot slip in between and be missed.
+        let mut s = state();
+        ensure!(!s.cancelled, "cancelled");
+        let child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        s.child = Some(child.id());
+        child
+    };
+    let mut errors = child.stderr.take().context("no error output")?;
+    let errors = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = errors.read_to_end(&mut bytes);
+        String::from_utf8_lossy(&bytes).into_owned()
+    });
+    let mut last = None;
+    for line in BufReader::new(child.stdout.take().context("no output")?).lines().map_while(|l| l.ok()) {
+        let done = line.strip_prefix("out_time_us=").and_then(|v| v.parse::<f64>().ok());
+        if let (Some(us), Some((total, (start, share)))) = (done, progress) {
+            let percent = ((start + share * (us / 1e6 / total).clamp(0.0, 1.0)) * 100.0) as u32;
+            if last != Some(percent) {
+                say(&format!("progress {percent}"));
+                last = Some(percent);
+            }
+        }
+    }
+    let status = child.wait()?;
+    state().child = None;
+    let errors = errors.join().unwrap_or_default();
+    ensure!(!state().cancelled, "cancelled");
+    if status.success() {
+        return Ok(());
+    }
+    Err(explain(&errors))
+}
+
+/// Turns tool output into something a person can act on. The details go to the log.
+fn explain(details: &str) -> anyhow::Error {
+    eprintln!("{}", details.trim());
+    let has = |text: &str| details.contains(text);
+    if has("No space left") {
+        anyhow!("the disk is full")
+    } else if has("Permission denied") || has("Read-only file system") {
+        anyhow!("no permission to save in this folder")
+    } else if has("No such file or directory") && has("nice:") {
+        anyhow!("a needed program is missing. Reinstalling TeslerKit should fix it")
+    } else {
+        anyhow!("this file is damaged or not supported")
+    }
+}

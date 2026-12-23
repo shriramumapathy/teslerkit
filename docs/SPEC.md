@@ -1,0 +1,214 @@
+# TeslerKit v1 specification
+
+Called "Satchel" until 0.3. Status: draft, 23 December 2026.
+
+## 1. What it is
+
+One floating panel for Linux that remembers everything you copy or capture, and can convert
+or compress it on the spot. Nothing is uploaded.
+
+**The loop that matters:** copy, screenshot or record → it appears in one history → act on it
+there (paste, convert, compress).
+
+### Goals
+
+1. Open with one hotkey, find an item and paste it without touching the mouse.
+2. Record the screen with your camera in the corner, with no setup.
+3. Convert and compress common files offline.
+4. Stay light: under 50 MB of memory when idle.
+
+### Not in v1
+
+Mac and Windows, cloud sync, accounts, video editing, live streaming, PDF to Word, and
+background removal for the camera.
+
+## 2. Platforms
+
+| | v1 | v2 |
+|---|---|---|
+| Desktops | GNOME on Wayland | KDE Plasma, Hyprland, Sway, then X11 desktops |
+| Distros | Ubuntu 24.04 and newer | Any, through Flathub, AUR and an RPM repo |
+| Processors | x86-64 | ARM64 |
+
+## 3. Features
+
+### 3.1 Clipboard history
+
+- Records text and images. If a copy offers both, text wins.
+- An identical copy moves the old item to the top instead of adding a second one.
+- Keeps the latest 200 unpinned items, adjustable from 10 to 1000. Pinned items never expire. Largest item: 32 MB.
+- Search covers the full text of an item.
+- **Secrets:** a copy marked as sensitive by a password manager is never stored. This includes
+  the unmarked copy GNOME makes of it when the source app closes. Apps that do not mark their
+  copies cannot be detected, so users can also exclude an app from the menu next to its items.
+  The app is the one in focus at the time of the copy.
+- Choosing an item puts it on the clipboard and pastes it into the previous window. Terminals
+  get Ctrl+Shift+V.
+- Pausing stops all saving until resumed, also across restarts.
+
+### 3.2 Capture
+
+- Screenshot of an area, a window or a screen, through the desktop portal.
+- Recording of a window or a screen, with microphone, system sound and camera each optional.
+- The camera is a square bubble. Its corner and size (small, medium, large) are chosen before
+  recording. Default: bottom right, a fifth of the screen height.
+- Finished captures are saved to Pictures or Videos and listed in the history. Deleting a
+  recording asks whether to move the file to the trash too. Deleting a screenshot only removes it
+  from the history; the file stays in Pictures.
+- A red indicator with a stop button is visible for the whole recording.
+- Losing a device mid-recording ends the recording and keeps everything up to that point.
+- A crash or power cut must not lose the recording: v1 writes MKV and repackages it as MP4 when
+  it ends.
+
+### 3.3 Convert and compress
+
+| Input | Convert to | Compress |
+|---|---|---|
+| PNG, JPG, WebP, AVIF, HEIC | PNG, JPG, WebP, AVIF | Quality slider with resulting size |
+| MP4, MKV, WebM, MOV | MP4, MKV, WebM, GIF, audio only | Quality, or "fit under N MB" |
+| MP3, WAV, FLAC, OGG, M4A | MP3, WAV, FLAC | – |
+
+- Start by dropping files on the panel or from any history item. Only fitting actions are shown.
+- The original is never changed. Results go next to it with a new name.
+- Every job shows progress and can be cancelled. A cancelled job leaves no partial file.
+- If a "compressed" file comes out larger, it is discarded and the user is told.
+
+## 4. Design
+
+```
+ GNOME Shell                          Always running        On demand
+┌──────────────────────┐  D-Bus   ┌──────────────────┐   ┌────────────────┐
+│ Extension            │─────────▶│ teslerkit-daemon   │◀──│ teslerkit-panel  │
+│ clipboard, hotkey,   │◀─────────│ history (SQLite) │   │ GTK4 window    │
+│ always-on-top, paste │          └──────────────────┘   ├────────────────┤
+└──────────────────────┘                                 │ teslerkit-record │
+                                                         │ teslerkit-convert│
+                                                         └────────────────┘
+```
+
+| Part | Built with | Lifetime |
+|---|---|---|
+| `extension/` | GJS | With the shell. Kept small, since a fault here affects the desktop |
+| `teslerkit-daemon` | Rust, zbus, SQLite. No GTK | Always |
+| `teslerkit-panel` | Rust, GTK4, libadwaita | Opened by the hotkey, exits when closed |
+| `teslerkit-record` | Rust, GStreamer, PipeWire | One per recording |
+| `teslerkit-convert` | Rust, driving FFmpeg and libvips | One per job |
+
+### Why these choices
+
+- **The panel is its own process** because GTK alone uses more than the whole idle budget.
+- **An extension is required** because GNOME gives normal apps no way to watch the clipboard in
+  the background or to stay above other windows.
+- **Other desktops get an adapter** that does the extension's four jobs and talks to the same
+  daemon. Nothing else changes.
+
+### D-Bus interface `dev.teslerkit.Daemon1`
+
+| Member | Purpose |
+|---|---|
+| `AddItem(mime, app, data) → id` | Store a copy. Returns 0 if ignored |
+| `AddFile(path, label) → id` | List a recording or converted file. Stores only its location, also while paused |
+| `List(query, limit) → items` | Pinned first, then newest |
+| `GetItem(id) → mime, data` | Full content |
+| `SetPinned(id, pinned)`, `DeleteItem(id)`, `Clear()` | `Clear` keeps pinned items |
+| `GetSettings() → paused, keep, excluded` | |
+| `SetPaused(paused)`, `SetKeep(count)`, `SetExcluded(app, excluded)` | |
+| `Activate(id, paste)` | Panel asks for an item to be put on the clipboard |
+| signal `Changed()` | The list is different now. Carries no content |
+| signal `Activated(id, paste)` | Tells the adapter to do it. Carries no content |
+
+### Conversion rules learned from testing
+
+- Encoding to a size limit takes two passes, and both need `-fps_mode vfr`. Without it they can
+  count frames differently, and Ubuntu's FFmpeg 6.1 then hangs forever instead of failing.
+- Cancelling uses SIGKILL, because a hung FFmpeg ignores SIGTERM.
+- An encoder cannot go below a certain rate at a given picture size. If the result is far over the
+  limit, the picture gets one step smaller; if it is slightly over, the target rate does.
+- File names are never passed in a form the tools can read as options: `file:` for FFmpeg, a
+  neutral link for libvips.
+- Jobs run one at a time and belong to the panel process, which stays until they are done.
+
+### D-Bus interface `dev.teslerkit.Recorder1`
+
+`teslerkit-record` owns `dev.teslerkit.Recorder` exactly while it records. The extension shows the red
+timer for as long as the name exists, and calls `Stop()` when it is clicked.
+
+### Capture rules learned from testing
+
+- GNOME 46 can report a finished screenshot as cancelled, so the portal's answer is not relied on.
+  GNOME always copies the picture to the clipboard, and the extension lists it from there.
+- The portal's `Closed` signal ends the recording. Otherwise the last picture would be recorded
+  forever after GNOME's own stop button is pressed.
+- The camera takes one test picture before the screen dialog, so a busy camera is known early.
+- On systems where D-Bus starts services through systemd (Fedora, Arch), the recorder must be moved
+  out of the panel's unit, or it is killed when the panel exits. Solve before supporting those.
+
+### Recording rules learned from the prototype
+
+1. All sources run on one monotonic clock.
+2. Both mixers are forced live, so a still screen or a silent source cannot stall the rest.
+3. Mixer output formats are fixed in advance. A change mid-file breaks the file.
+4. Stopping happens after the mixers, so a frozen source cannot prevent saving.
+5. The picture is converted to the encoder's colour format once, before mixing.
+6. Sound is stamped by the clock, not by counting samples. Sound cards run slightly fast or
+   slow, and counting let sound slide 10 ms per minute in testing. The mixer corrects errors
+   above 20 ms. Smooth resampling would avoid these small jumps, but is not built.
+
+## 5. Privacy and security
+
+- History is stored unencrypted in `~/.local/share/teslerkit`, readable only by the user, with
+  deleted content overwritten. Any program running as the same user can read it, as it can read
+  the clipboard itself.
+- No network access and no telemetry. Updates come from apt.
+- Screen recording always goes through the system's permission dialog.
+- FFmpeg and libvips parse untrusted files, so conversion runs in its own process with no
+  network and with access only to the input and the output folder.
+
+## 6. Budgets
+
+| Measure | Limit |
+|---|---|
+| Idle memory (daemon) | 50 MB |
+| Hotkey to visible panel | 300 ms |
+| Audio/video drift over 10 minutes | 40 ms |
+| Longest gap between recorded frames | 100 ms |
+| Package size, without dependencies | 10 MB |
+
+The clipboard budgets are checked in CI in a headless GNOME session. `teslerkit-synctest` checks
+the recording ones.
+
+## 7. Publishing
+
+1. A `.deb` that also registers our signed apt repository, so updates arrive with the system's.
+2. The signing key is kept offline. CI signs with a subkey that can be revoked.
+3. Flathub in v2, with the extension published separately on extensions.gnome.org.
+
+**Licences to settle before the first public release:** x264 is GPL, and H.264 and AAC may need
+patent licences in some countries. Depending on Ubuntu's own packages, as the prototype does,
+avoids shipping the codecs ourselves. This needs a proper check.
+
+## 8. Milestones
+
+| | Contents | Done when |
+|---|---|---|
+| M0 | Two prototypes | They pass on a real Ubuntu desktop with a real camera |
+| M1 | Clipboard: delete, exclude apps, pause, settings, first-run guide. **Built** | Usable daily for a week |
+| M2 | Capture: buttons, indicator, screenshots, camera options, crash-safe files. **Built**, not yet tried with a real camera | A 1-hour recording passes the sync test |
+| M3 | Convert and compress, with progress and cancel **Built** | Every pair in 3.3 is tested |
+| M4 | Signed apt repository, CI, icon, website | A clean Ubuntu installs and updates it |
+
+## 9. Risks
+
+| Risk | Plan |
+|---|---|
+| GNOME releases break the extension, twice a year | Keep it small. Test against the beta in CI |
+| Users must log out once after installing | First-run guide says so |
+| Software H.264 encoding is slow at 4K | Use the graphics card's encoder when present. Not built: it needs testing on real graphics cards |
+| The camera is busy in another app | Say so clearly, and offer to record without it |
+
+## 10. Open decisions
+
+1. Icon and domain, and a trademark check of the name. If the domain is not teslerkit.dev, the
+   `dev.teslerkit` identifiers must change before the first public release.
+2. Open source or not, and under which licence.
+3. Free, paid or donation-based.

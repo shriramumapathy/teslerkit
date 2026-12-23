@@ -1,0 +1,136 @@
+#!/usr/bin/python3
+"""Measures audio/video drift in a real recording.
+
+Shows a full-screen window that flashes white and beeps at the same instant, records
+it with teslerkit-record, then finds every flash and beep in the file. Everything after
+"--" goes to teslerkit-record. Flashes are at least 2 seconds apart.
+"""
+import argparse, array, os, statistics, subprocess, sys, tempfile
+
+
+def show(period):
+    import gi
+    gi.require_version("Gtk", "4.0"); gi.require_version("Gst", "1.0")
+    from gi.repository import GLib, Gst, Gtk, Gdk
+    Gst.init(None)
+    tone = Gst.parse_launch("audiotestsrc is-live=true freq=1000 samplesperbuffer=240 ! volume name=v mute=true"
+                            " ! pulsesink buffer-time=40000 latency-time=10000")
+    tone.set_state(Gst.State.PLAYING)
+    volume, start = tone.get_by_name("v"), GLib.get_monotonic_time()
+
+    def activate(app):
+        win = Gtk.ApplicationWindow(application=app, title="TeslerKit sync test", decorated=False)
+        area = Gtk.DrawingArea()
+
+        def draw(_a, cr, w, h):
+            t = (GLib.get_monotonic_time() - start) / 1e6
+            c = 1 if on[0] else 0
+            cr.set_source_rgb(c, c, c); cr.paint()
+            cr.set_source_rgb(.5, .5, .5); cr.rectangle((t / 4 % 1) * w, h * .9, w * .04, h * .1); cr.fill()
+
+        def tick(*_):
+            t = (GLib.get_monotonic_time() - start) / 1e6
+            state = t > period and t % period < .2
+            if state != on[0]:
+                on[0] = state
+                volume.set_property("mute", not state)
+            area.queue_draw()
+            return True
+        on = [False]
+        area.set_draw_func(draw)
+        area.add_tick_callback(tick)
+        win.set_child(area); win.fullscreen(); win.present()
+    app = Gtk.Application(application_id="dev.teslerkit.SyncTest")
+    app.connect("activate", activate)
+    app.run()
+
+
+def edges(values, step, threshold, gap):
+    """Times where the signal rises above the threshold, at least `gap` seconds apart."""
+    out, was = [], True
+    for i, v in enumerate(values):
+        now = v > threshold
+        if now and not was and (not out or i * step - out[-1] > gap):
+            out.append(i * step)
+        was = now
+    return out
+
+
+def analyse(path, period):
+    ff = ["ffmpeg", "-v", "error", "-i", path]
+    probe = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
+                                     "packet=pts_time", "-of", "csv=p=0", path], text=True)
+    pts = sorted(float(x.strip(",")) for x in probe.split())
+    w, h = 160, 90
+    raw = subprocess.Popen(ff + ["-map", "0:v", "-fps_mode", "passthrough", "-vf", f"scale={w}:{h},format=gray",
+                                 "-f", "rawvideo", "-"], stdout=subprocess.PIPE)
+    bright, repeats, longest, run, last = [], 0, 0, 0, None
+    while len(frame := raw.stdout.read(w * h)) == w * h:
+        bright.append(sum(frame[:w * h // 2]) / (w * h // 2))  # top half: no bar, no camera
+        bar = frame[w * (h - 7):w * (h - 3)]
+        # The camera covers the corner, so ignore repeats while the bar is behind it.
+        same = last is not None and max(abs(a - b) for a, b in zip(bar, last)) < 6
+        run = run + 1 if same else 0
+        repeats += same; longest = max(longest, run); last = bar
+    if len(pts) != len(bright) or not pts:
+        sys.exit(f"could not read video: {len(pts)} packets, {len(bright)} frames")
+    flashes, was = [], True
+    for t, b in zip(pts, bright):
+        if b > 128 and not was:
+            flashes.append(t)
+        was = b > 128
+
+    pcm = array.array("h", subprocess.check_output(ff + ["-map", "0:a", "-af", "aresample=async=1:first_pts=0,"
+                      "bandpass=f=1000:w=200", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"]))
+    block = 16
+    level = [max(map(abs, pcm[i:i + block])) for i in range(0, len(pcm) - block, block)]
+    beeps = edges(level, block / 8000, max(level) * .3, period / 2)
+
+    pairs = [(f, min(beeps, key=lambda b: abs(b - f))) for f in flashes] if beeps else []
+    offsets = [(f, (b - f) * 1000) for f, b in pairs if abs(b - f) < period / 2]
+    if len(offsets) < 4:
+        sys.exit(f"not enough matches: {len(flashes)} flashes, {len(beeps)} beeps")
+    k = max(2, len(offsets) // 5)
+    drift = statistics.median(o for _, o in offsets[-k:]) - statistics.median(o for _, o in offsets[:k])
+    gaps = [b - a for a, b in zip(pts, pts[1:])]
+    values = [o for _, o in offsets]
+    bins = [values[i:i + k] for i in range(0, len(values), k)]
+    print(f"length            {pts[-1]:.1f} s, {len(pts)} frames")
+    print(f"flash/beep pairs  {len(offsets)} of {len(flashes)}")
+    print(f"offset            median {statistics.median(values):+.0f} ms, range {min(values):+.0f} to {max(values):+.0f} ms")
+    print(f"drift             {drift:+.1f} ms from start to end")
+    print("offset over time  " + " ".join(f"{statistics.median(b):+.0f}" for b in bins))
+    print(f"longest frame gap {max(gaps) * 1000:.0f} ms (typical {statistics.median(gaps) * 1000:.0f} ms)")
+    print(f"repeated frames   {repeats} ({100 * repeats / len(pts):.1f}%), longest run {longest}")
+    ok = abs(drift) < 40 and max(gaps) < .1 and len(offsets) >= len(flashes) * .9
+    print("RESULT            " + ("PASS" if ok else "FAIL"))
+    return 0 if ok else 1
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--seconds", type=int, default=60)
+    p.add_argument("--period", type=float, default=2)
+    p.add_argument("--keep", metavar="FILE", help="keep the recording here")
+    p.add_argument("--analyse", metavar="FILE", help="only analyse an existing recording")
+    p.add_argument("--show", action="store_true", help=argparse.SUPPRESS)
+    argv = sys.argv[1:]
+    extra = argv[argv.index("--") + 1:] if "--" in argv else []
+    a = p.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
+    a.period = max(2, a.period)
+    if a.show:
+        return show(a.period)
+    if a.analyse:
+        return analyse(a.analyse, a.period)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.abspath(a.keep) if a.keep else os.path.join(tmp, "sync.mp4")
+        window = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--show", "--period", str(a.period)])
+        try:
+            r = subprocess.run([os.environ.get("TESLERKIT_RECORD", "teslerkit-record"), "-s", str(a.seconds), "-o", path, *extra])
+        finally:
+            window.terminate(); window.wait()
+        return r.returncode or analyse(path, a.period)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
