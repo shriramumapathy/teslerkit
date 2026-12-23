@@ -1,6 +1,7 @@
 # TeslerKit
 
-Clipboard history, screenshots, a screen recorder with a camera bubble, and offline file conversion, for Ubuntu 24.04+ on GNOME.
+Clipboard history, screenshots, a screen recorder with a camera bubble, and offline file conversion,
+for Ubuntu 24.04+ on GNOME.
 Named after Larry Tesler, who developed cut, copy and paste, and whose law says that every app has
 some complexity that cannot be removed, only moved. It should not be moved to you.
 
@@ -12,7 +13,7 @@ Download the `.deb` from [Releases](https://github.com/shriramumapathy/teslerkit
 run this in the folder where you saved it:
 
 ```bash
-sudo apt install ./teslerkit_0.4.0_amd64.deb
+sudo apt install ./teslerkit_0.5.0_amd64.deb
 ```
 
 Log out and back in. Open **TeslerKit** from your apps and press **Turn On**. After an update, log out
@@ -75,6 +76,18 @@ teslerkit-synctest --seconds 600 --period 3
 14. Drop a video and turn on **Limit File Size**. The result is under that size.
 15. Close the panel during a long job. It carries on and tells you when it is done.
 16. Try files from your phone, such as HEIC photos and MOV videos.
+17. Drop a Word file and make it a PDF. Drop a PDF and make it smaller.
+
+## Documents
+
+Pictures, video and sound work out of the box. Documents need large programs, so install only what
+you use. TeslerKit tells you if one is missing.
+
+| For | Install |
+|---|---|
+| Making PDFs smaller | `sudo apt install ghostscript` |
+| Word, Excel and PowerPoint files to PDF | `sudo apt install libreoffice` |
+| Word, Markdown, web pages and e-books into each other | `sudo apt install pandoc` |
 
 It works from a terminal too. `--help` lists the options:
 
@@ -98,7 +111,8 @@ History stays in `~/.local/share/teslerkit` until you delete that folder.
 ## Build
 
 Needs Rust 1.92 or newer, `libgtk-4-dev`, `libadwaita-1-dev`, `libsqlite3-dev`,
-`libgstreamer1.0-dev`, `ffmpeg` and `libvips-tools`.
+`libgstreamer1.0-dev`, `ffmpeg` and `libvips-tools`. The
+tests also need `pandoc`, `ghostscript`, `libreoffice` and `poppler-utils`.
 
 ```bash
 cargo test && packaging/build-deb.sh

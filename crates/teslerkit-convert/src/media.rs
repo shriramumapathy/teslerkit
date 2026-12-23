@@ -15,6 +15,11 @@ pub enum Format {
     Mp3,
     Wav,
     Flac,
+    Pdf,
+    Docx,
+    Html,
+    Md,
+    Epub,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -22,6 +27,7 @@ pub enum Kind {
     Image,
     Video,
     Audio,
+    Document,
 }
 
 impl Format {
@@ -38,6 +44,11 @@ impl Format {
             Self::Mp3 => "mp3",
             Self::Wav => "wav",
             Self::Flac => "flac",
+            Self::Pdf => "pdf",
+            Self::Docx => "docx",
+            Self::Html => "html",
+            Self::Md => "md",
+            Self::Epub => "epub",
         }
     }
 
@@ -46,13 +57,20 @@ impl Format {
             Self::Png | Self::Jpg | Self::Webp | Self::Avif => Kind::Image,
             Self::Mp4 | Self::Mkv | Self::Webm | Self::Gif => Kind::Video,
             Self::Mp3 | Self::Wav | Self::Flac => Kind::Audio,
+            Self::Pdf | Self::Docx | Self::Html | Self::Md | Self::Epub => Kind::Document,
         }
     }
 
     /// Whether a file with this extension is already in this format.
     pub fn is(self, extension: &str) -> bool {
         let e = extension.to_ascii_lowercase();
-        e == self.extension() || (self == Self::Jpg && e == "jpeg")
+        let other = match self {
+            Self::Jpg => "jpeg",
+            Self::Html => "htm",
+            Self::Md => "markdown",
+            _ => "",
+        };
+        e == self.extension() || e == other
     }
 }
 

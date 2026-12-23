@@ -271,7 +271,7 @@ impl Ui {
                 Err(e) => self.toast(&format!("Could not open this picture: {e}")),
             }
         } else {
-            self.toast("Only pictures, videos and sound can be converted");
+            self.toast("Only pictures and files can be converted");
         }
     }
 

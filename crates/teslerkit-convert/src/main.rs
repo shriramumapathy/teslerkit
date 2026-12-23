@@ -1,5 +1,6 @@
 //! Converts or compresses one file. Prints "progress <percent>" while working, then
 //! "saved <path>" or, with --estimate, "size <bytes>".
+mod document;
 mod media;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -8,14 +9,14 @@ use media::{Format, Info, Kind, Level};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::fs::symlink,
+    os::unix::{fs::symlink, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
     sync::Mutex,
 };
 
 #[derive(Parser)]
-#[command(version, about = "Convert or compress a picture, video or sound file. The original is never changed.")]
+#[command(version, about = "Convert or compress a picture, video, sound file or document. The original is never changed.")]
 struct Args {
     input: PathBuf,
     /// Format of the result
@@ -24,7 +25,7 @@ struct Args {
     /// Pictures: 1 to 100
     #[arg(long, default_value_t = 80, value_parser = clap::value_parser!(u8).range(1..=100))]
     quality: u8,
-    /// Video and sound
+    /// Video, sound and PDF
     #[arg(long, value_enum, default_value = "balanced")]
     level: Level,
     /// Video: keep the result under this many megabytes
@@ -57,12 +58,15 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 struct Workspace {
     temp: PathBuf,
     partial: PathBuf,
+    /// Pictures that belong to a Markdown file
+    media: PathBuf,
 }
 
 impl Drop for Workspace {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.partial);
         let _ = fs::remove_dir_all(&self.temp);
+        let _ = fs::remove_dir_all(&self.media);
     }
 }
 
@@ -73,7 +77,8 @@ fn main() -> ExitCode {
         s.cancelled = true;
         if let Some(pid) = s.child {
             // Not a polite request: a stuck FFmpeg ignores those, and the result is deleted anyway.
-            let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+            // The whole group, because LibreOffice starts helpers of its own.
+            let _ = Command::new("kill").args(["-KILL", "--", &format!("-{pid}")]).status();
         }
     });
     let result = handler.context("could not set up cancelling").and_then(|()| run(&args));
@@ -112,11 +117,16 @@ fn run(args: &Args) -> Result<()> {
         None => std::path::absolute(&args.input)?.parent().context("no folder")?.to_owned(),
     };
     let extension = args.to.extension();
-    let work = Workspace { partial: folder.join(format!(".teslerkit-{pid}.{extension}")), temp };
+    let work = Workspace {
+        partial: folder.join(format!(".teslerkit-{pid}.{extension}")),
+        media: folder.join(format!(".teslerkit-{pid}-media")),
+        temp,
+    };
     fs::create_dir(&work.temp).context("could not create a temporary folder")?;
 
     match args.to.kind() {
         Kind::Image => image(&input, args, &work)?,
+        Kind::Document => document::convert(&input, args.to, args.level, &work)?,
         _ => media(&input, args, &work)?,
     }
     ensure!(!state().cancelled, "cancelled");
@@ -131,7 +141,12 @@ fn run(args: &Args) -> Result<()> {
         bail!("the result would not be smaller, so nothing was saved");
     }
     let stem = args.input.file_stem().context("no file name")?.to_string_lossy().into_owned();
-    let saved = keep(&work.partial, &folder, &stem, if same { " (smaller)" } else { "" }, extension)?;
+    let media = document::keep_media(&work, &folder, &stem)?;
+    let saved = keep(&work.partial, &folder, &stem, if same { " (smaller)" } else { "" }, extension);
+    if let (Err(_), Some(media)) = (&saved, media) {
+        let _ = fs::remove_dir_all(media);
+    }
+    let saved = saved?;
     say(&format!("saved {}", saved.display()));
     Ok(())
 }
@@ -168,7 +183,7 @@ fn image(input: &Path, args: &Args, work: &Workspace) -> Result<()> {
         args.to.extension(),
         media::vips_options(args.to, args.quality, args.strip)
     ));
-    execute(cmd, None)?;
+    execute(cmd, |_| None)?;
     if made != work.partial {
         fs::copy(&made, &work.partial).map_err(|e| explain(&e.to_string()))?;
     }
@@ -226,7 +241,12 @@ fn ffmpeg(
         Some(path) => cmd.arg(media::file_arg(path)?),
         None => cmd.args(["-f", "null", "-"]),
     };
-    execute(cmd, info.seconds.map(|s| (s, part)))
+    let (start, share) = part;
+    execute(cmd, |line| {
+        let done: f64 = line.strip_prefix("out_time_us=")?.parse().ok()?;
+        Some(start + share * (done / 1e6 / info.seconds?).clamp(0.0, 1.0))
+    })?;
+    Ok(())
 }
 
 /// Lower priority, so the desktop stays responsive during long jobs.
@@ -236,12 +256,14 @@ fn program(name: &str) -> Command {
     cmd
 }
 
-fn execute(mut cmd: Command, progress: Option<(f64, (f64, f64))>) -> Result<()> {
+/// Runs a tool to its end. `progress` finds out from a line of output how far it is, from 0 to 1.
+/// Returns what it printed as errors, since some tools report success in spite of them.
+fn execute(mut cmd: Command, mut progress: impl FnMut(&str) -> Option<f64>) -> Result<String> {
     let mut child = {
         // Held while starting, so a cancel cannot slip in between and be missed.
         let mut s = state();
         ensure!(!s.cancelled, "cancelled");
-        let child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        let child = cmd.process_group(0).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
         s.child = Some(child.id());
         child
     };
@@ -253,9 +275,8 @@ fn execute(mut cmd: Command, progress: Option<(f64, (f64, f64))>) -> Result<()> 
     });
     let mut last = None;
     for line in BufReader::new(child.stdout.take().context("no output")?).lines().map_while(|l| l.ok()) {
-        let done = line.strip_prefix("out_time_us=").and_then(|v| v.parse::<f64>().ok());
-        if let (Some(us), Some((total, (start, share)))) = (done, progress) {
-            let percent = ((start + share * (us / 1e6 / total).clamp(0.0, 1.0)) * 100.0) as u32;
+        if let Some(done) = progress(&line) {
+            let percent = (done * 100.0) as u32;
             if last != Some(percent) {
                 say(&format!("progress {percent}"));
                 last = Some(percent);
@@ -267,7 +288,7 @@ fn execute(mut cmd: Command, progress: Option<(f64, (f64, f64))>) -> Result<()> 
     let errors = errors.join().unwrap_or_default();
     ensure!(!state().cancelled, "cancelled");
     if status.success() {
-        return Ok(());
+        return Ok(errors);
     }
     Err(explain(&errors))
 }
@@ -280,6 +301,8 @@ fn explain(details: &str) -> anyhow::Error {
         anyhow!("the disk is full")
     } else if has("Permission denied") || has("Read-only file system") {
         anyhow!("no permission to save in this folder")
+    } else if has("requires a password") {
+        anyhow!("this file is protected by a password")
     } else if has("No such file or directory") && has("nice:") {
         anyhow!("a needed program is missing. Reinstalling TeslerKit should fix it")
     } else {

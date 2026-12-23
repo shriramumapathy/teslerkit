@@ -18,6 +18,12 @@ enum Kind {
     Image,
     Video,
     Audio,
+    /// Can only be made smaller
+    Pdf,
+    /// Can only become a PDF
+    Office,
+    /// Can become any other kind of text document
+    Text,
 }
 
 /// (value for teslerkit-convert, label)
@@ -34,6 +40,15 @@ const VIDEOS: &[Choice] = &[
     ("flac", "FLAC, Sound Only"),
 ];
 const SOUNDS: &[Choice] = &[("mp3", "MP3"), ("flac", "FLAC"), ("wav", "WAV")];
+const PDFS: &[Choice] = &[("pdf", "PDF, Smaller")];
+const OFFICE: &[Choice] = &[("pdf", "PDF")];
+const TEXTS: &[Choice] = &[
+    ("pdf", "PDF"),
+    ("docx", "Word (DOCX)"),
+    ("md", "Markdown"),
+    ("html", "Web Page (HTML)"),
+    ("epub", "E-Book (EPUB)"),
+];
 const LEVELS: &[Choice] = &[
     ("original", "As Good as the Original"),
     ("high", "High"),
@@ -41,7 +56,25 @@ const LEVELS: &[Choice] = &[
     ("small", "Smallest File"),
 ];
 
+fn extension(file: &Path) -> String {
+    let e = file.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    match e.as_str() {
+        "jpeg" => "jpg".into(),
+        "htm" => "html".into(),
+        "markdown" => "md".into(),
+        _ => e,
+    }
+}
+
 fn kind(file: &Path) -> Option<Kind> {
+    match extension(file).as_str() {
+        "pdf" => return Some(Kind::Pdf),
+        "doc" | "txt" | "xls" | "xlsx" | "ods" | "csv" | "ppt" | "pptx" | "odp" => {
+            return Some(Kind::Office)
+        }
+        "docx" | "odt" | "rtf" | "md" | "html" | "epub" => return Some(Kind::Text),
+        _ => {}
+    }
     let (mime, _) = gio::content_type_guess(Some(file), None::<&[u8]>);
     let mime = gio::content_type_get_mime_type(&mime)?;
     match mime.split('/').next()? {
@@ -56,11 +89,34 @@ fn kind(file: &Path) -> Option<Kind> {
     }
 }
 
-fn choices(kind: Kind) -> &'static [Choice] {
-    match kind {
+fn choices(kind: Kind, files: &[PathBuf]) -> Vec<Choice> {
+    let all = match kind {
         Kind::Image => IMAGES,
         Kind::Video => VIDEOS,
         Kind::Audio => SOUNDS,
+        Kind::Pdf => PDFS,
+        Kind::Office => OFFICE,
+        Kind::Text => TEXTS,
+    };
+    // Turning a text document into its own format would do nothing.
+    let useless = |c: &Choice| kind == Kind::Text && files.iter().any(|f| extension(f) == c.0);
+    all.iter().filter(|c| !useless(c)).copied().collect()
+}
+
+/// The optional program a conversion needs but this computer lacks: its name and package.
+fn missing(kind: Kind, target: &str, files: &[PathBuf]) -> Option<(&'static str, &'static str)> {
+    let lacks = |program: &str| glib::find_program_in_path(program).is_none();
+    let office = |f: &PathBuf| ["docx", "odt", "rtf"].contains(&extension(f).as_str());
+    let pandoc = kind == Kind::Text && !(target == "pdf" && files.iter().all(office));
+    let libreoffice = target == "pdf" && matches!(kind, Kind::Office | Kind::Text);
+    if kind == Kind::Pdf && lacks("gs") {
+        Some(("Ghostscript", "ghostscript"))
+    } else if pandoc && lacks("pandoc") {
+        Some(("Pandoc", "pandoc"))
+    } else if libreoffice && lacks("soffice") {
+        Some(("LibreOffice", "libreoffice"))
+    } else {
+        None
     }
 }
 
@@ -84,6 +140,7 @@ struct Form {
     files: Vec<PathBuf>,
     folder: Option<PathBuf>,
     kind: Kind,
+    choices: Vec<Choice>,
     format: adw::ComboRow,
     quality: gtk::Scale,
     level: adw::ComboRow,
@@ -91,17 +148,24 @@ struct Form {
     megabytes: adw::SpinRow,
     strip: adw::SwitchRow,
     preview: gtk::Label,
+    needs: adw::ActionRow,
+    go: gtk::Button,
     estimate: RefCell<Option<gio::Subprocess>>,
     timer: RefCell<Option<glib::SourceId>>,
 }
 
 impl Form {
     fn target(&self) -> &'static str {
-        choices(self.kind)[self.format.selected() as usize].0
+        // Nothing is selected for a moment while the list is being built.
+        self.choices.get(self.format.selected() as usize).unwrap_or(&self.choices[0]).0
     }
 
     fn is_movie(&self) -> bool {
         ["mp4", "webm", "mkv"].contains(&self.target())
+    }
+
+    fn has_level(&self) -> bool {
+        matches!(self.kind, Kind::Video | Kind::Audio | Kind::Pdf)
     }
 
     fn arguments(&self) -> Vec<String> {
@@ -111,7 +175,7 @@ impl Form {
             if self.strip.is_active() {
                 args.push("--strip".into());
             }
-        } else {
+        } else if self.has_level() {
             args.push(format!("--level={}", LEVELS[self.level.selected() as usize].0));
             if self.is_movie() && self.limit.enables_expansion() {
                 args.push(format!("--fit={}", self.megabytes.value() as u32));
@@ -124,8 +188,15 @@ impl Form {
     fn refresh(self: &Rc<Self>) {
         let limited = self.is_movie() && self.limit.enables_expansion();
         let lossless = ["wav", "flac"].contains(&self.target());
-        self.level.set_visible(self.kind != Kind::Image && !lossless && !limited);
+        self.level.set_visible(self.has_level() && !lossless && !limited);
         self.limit.set_visible(self.is_movie());
+        let missing = missing(self.kind, self.target(), &self.files);
+        self.go.set_sensitive(missing.is_none());
+        self.needs.set_visible(missing.is_some());
+        if let Some((name, package)) = missing {
+            self.needs.set_title(&format!("This needs {name}, a free program"));
+            self.needs.set_subtitle(&format!("sudo apt install {package}"));
+        }
         self.schedule_estimate();
     }
 
@@ -209,16 +280,16 @@ pub fn show(
     }
     let kind = kind(first).ok_or("This type cannot be converted yet")?;
     if files.iter().any(|f| self::kind(f) != Some(kind)) {
-        return Err("Drop pictures, videos and sound separately".into());
+        return Err("Drop files of different kinds separately".into());
     }
 
     // Start with the same format, which compresses; for PNG that is rarely what helps.
-    let extension = first.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-    let extension = if extension == "jpeg" { "jpg".into() } else { extension };
-    let start = choices(kind).iter().position(|c| c.0 == extension && c.0 != "png").unwrap_or(0);
+    let same = extension(first);
+    let choices = choices(kind, &files);
+    let start = choices.iter().position(|c| c.0 == same && c.0 != "png").unwrap_or(0);
 
     let options = adw::PreferencesGroup::new();
-    let format = combo("Format", choices(kind), start);
+    let format = combo("Format", &choices, start);
     options.add(&format);
     let quality = gtk::Scale::with_range(gtk::Orientation::Horizontal, 10.0, 100.0, 5.0);
     quality.set_value(80.0);
@@ -248,6 +319,22 @@ pub fn show(
         .visible(kind == Kind::Image)
         .build();
     options.add(&strip);
+    // With the command at hand, the user can install the program and simply try again.
+    let copy = gtk::Button::builder()
+        .icon_name("edit-copy-symbolic")
+        .tooltip_text("Copy the Command")
+        .valign(gtk::Align::Center)
+        .css_classes(["flat"])
+        .build();
+    let needs = adw::ActionRow::builder().subtitle_selectable(true).build();
+    needs.add_suffix(&copy);
+    let row = needs.downgrade();
+    copy.connect_clicked(move |button| {
+        if let Some(text) = row.upgrade().and_then(|r| r.subtitle()) {
+            button.clipboard().set_text(&text);
+        }
+    });
+    options.add(&needs);
 
     let preview = gtk::Label::builder()
         .css_classes(["dim-label"])
@@ -309,6 +396,7 @@ pub fn show(
         files,
         folder,
         kind,
+        choices,
         format,
         quality,
         level,
@@ -316,6 +404,8 @@ pub fn show(
         megabytes,
         strip,
         preview,
+        needs,
+        go: go.clone(),
         estimate: RefCell::default(),
         timer: RefCell::default(),
     });
@@ -384,8 +474,29 @@ mod tests {
         for name in ["a.mp3", "a.flac", "a.m4a", "a.ogg", "a.wav"] {
             assert_eq!(of(name), Some(Kind::Audio), "{name}");
         }
-        for name in ["a.svg", "a.zip", "a.pdf", "a"] {
+        assert_eq!(of("a.PDF"), Some(Kind::Pdf));
+        for name in ["a.xlsx", "a.pptx", "a.doc", "a.csv"] {
+            assert_eq!(of(name), Some(Kind::Office), "{name}");
+        }
+        for name in ["a.docx", "a.md", "a.htm", "a.epub", "a.odt"] {
+            assert_eq!(of(name), Some(Kind::Text), "{name}");
+        }
+        for name in ["a.svg", "a.zip", "a"] {
             assert_eq!(of(name), None, "{name}");
         }
+    }
+
+    #[test]
+    fn offers_only_useful_formats() {
+        let of = |names: &[&str]| {
+            let files: Vec<_> = names.iter().map(PathBuf::from).collect();
+            let kind = kind(&files[0]).unwrap();
+            choices(kind, &files).iter().map(|c| c.0).collect::<Vec<_>>()
+        };
+        assert_eq!(of(&["a.docx"]), ["pdf", "md", "html", "epub"]);
+        assert_eq!(of(&["a.docx", "b.markdown"]), ["pdf", "html", "epub"]);
+        assert_eq!(of(&["a.pdf"]), ["pdf"]);
+        assert_eq!(of(&["a.xlsx"]), ["pdf"]);
+        assert!(of(&["a.png"]).contains(&"png"));
     }
 }

@@ -1,6 +1,6 @@
 # TeslerKit v1 specification
 
-Called "Satchel" until 0.3. Status: draft, 23 December 2026.
+Called "Satchel" until 0.3. Status: v1 built, v2 begun, 23 December 2026.
 
 ## 1. What it is
 
@@ -67,11 +67,22 @@ background removal for the camera.
 | PNG, JPG, WebP, AVIF, HEIC | PNG, JPG, WebP, AVIF | Quality slider with resulting size |
 | MP4, MKV, WebM, MOV | MP4, MKV, WebM, GIF, audio only | Quality, or "fit under N MB" |
 | MP3, WAV, FLAC, OGG, M4A | MP3, WAV, FLAC | – |
+| PDF (v2) | – | Smaller, by quality |
+| DOC, XLS(X), PPT(X), ODS, ODP, CSV, TXT (v2) | PDF | – |
+| DOCX, ODT, RTF, Markdown, HTML, EPUB (v2) | PDF, DOCX, Markdown, HTML, EPUB | – |
 
 - Start by dropping files on the panel or from any history item. Only fitting actions are shown.
 - The original is never changed. Results go next to it with a new name.
 - Every job shows progress and can be cancelled. A cancelled job leaves no partial file.
 - If a "compressed" file comes out larger, it is discarded and the user is told.
+- Document tools are large, so they are optional: Pandoc, LibreOffice and Ghostscript. If one is
+  missing, the dialog names it and offers the command that installs it.
+- Documents must not go online. Pandoc fetches linked pictures, so it gets a proxy that does not
+  exist. LibreOffice did not in our test, but gets the same, plus a private profile without macros
+  or active content.
+- Ghostscript reports success for locked and damaged PDFs while writing an empty file. The result
+  only counts if every page came through.
+- A web page turned into a PDF keeps its text, tables and pictures, but not its layout.
 
 ## 4. Design
 
