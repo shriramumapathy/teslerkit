@@ -3,6 +3,6 @@ Type=Application
 Name=TeslerKit
 Comment=Clipboard history and file tools
 Exec=teslerkit-panel %U
-Icon=edit-paste
+Icon=dev.teslerkit.Panel
 Categories=Utility;GTK;
 DBusActivatable=true

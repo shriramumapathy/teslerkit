@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeslerKit: copy, capture and convert on Ubuntu</title>
+<meta name="description" content="Clipboard history, screenshots, screen recording with your camera, and offline file conversion for Ubuntu.">
+<link rel="icon" href="icon.svg">
+<style>
+:root { color-scheme: light dark; --text: #241f31; --soft: #5e5c64; --back: #fff; --line: #deddda; --link: #1a5fb4; }
+@media (prefers-color-scheme: dark) { :root { --text: #f6f5f4; --soft: #c0bfbc; --back: #1e1e1e; --line: #3d3846; --link: #99c1f1; } }
+body { margin: 0; font: 1.0625rem/1.6 Cantarell, Ubuntu, system-ui, sans-serif; color: var(--text); background: var(--back); }
+main { max-width: 62rem; margin: auto; padding: 3rem 1.25rem; display: grid; gap: 3rem; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 52rem) { main { grid-template-columns: minmax(0, 1fr) 22rem; } }
+h1 { font-size: 2.4rem; line-height: 1.15; margin: .75rem 0; }
+h2 { font-size: 1.3rem; margin: 2.25rem 0 .5rem; }
+dt { font-weight: 700; margin-top: .9rem; } dd { margin: 0; color: var(--soft); }
+img.panel { width: 100%; height: auto; border: 1px solid var(--line); border-radius: 14px; }
+pre { overflow-x: auto; padding: .9rem 1rem; border: 1px solid var(--line); border-radius: 8px; }
+a { color: var(--link); } .soft { color: var(--soft); }
+</style>
+</head>
+<body>
+<main>
+<div>
+  <img src="icon.svg" alt="" width="72" height="72">
+  <h1>Copy it, capture it, convert it.</h1>
+  <p>TeslerKit is one floating panel for Ubuntu. Everything you copy or record is in one list, and
+  you can convert or compress any of it. Nothing leaves your computer.</p>
+  <dl>
+    <dt>Clipboard history</dt><dd>Press Super+Shift+C, type to search, Enter to paste. Copies that your password manager marks as secret are never saved.</dd>
+    <dt>Screenshots and recordings</dt><dd>Record the screen with your camera in the corner, your voice and the computer’s sound.</dd>
+    <dt>Convert and compress</dt><dd>Pictures, video, sound, PDFs and Office files. See the new size of a picture before you save it.</dd>
+  </dl>
+  <h2>Install</h2>
+  <p>For Ubuntu 24.04 on GNOME. This is an early test version.</p>
+  <p><a href="https://github.com/shriramumapathy/teslerkit/releases">Download the .deb file</a>, then run this in the folder where you saved it:</p>
+  <pre><code>sudo apt install ./teslerkit_*_amd64.deb</code></pre>
+  <p>Log out and back in, open TeslerKit and press <b>Turn On</b>. Updates then arrive with the rest of the system.</p>
+  <p class="soft">Free software under the GPL 3. <a href="https://github.com/shriramumapathy/teslerkit">Source code</a></p>
+</div>
+<div><img class="panel" src="panel.png" alt="The TeslerKit panel, listing copied text, a screenshot and converted files" width="420" height="540"></div>
+</main>
+</body>
+</html>

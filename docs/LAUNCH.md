@@ -9,4 +9,4 @@ only when it is really done, and note the outcome next to it.
 - [ ] **Name.** Trademark check of "TeslerKit", and a courtesy note to Larry Tesler's family.
 - [ ] **Domain.** Own teslerkit.dev, or change the `dev.teslerkit` identifiers.
 - [ ] **Real hardware.** Recording tested with a real camera and microphone, including one hour.
-- [ ] **Icon.**
+- [ ] **Icon.** A first version exists. The owner still has to approve it.

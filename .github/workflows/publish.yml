@@ -1,0 +1,78 @@
+# Puts the newest release into the apt repository and the website on GitHub Pages.
+# Runs from main after a release build, because GitHub Pages does not accept tags by default.
+name: Publish
+
+on:
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: publish
+
+jobs:
+  publish:
+    # Only our own version tags. Pull requests, also from forks, never get here.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The owner makes the signing key. Until its public half is here, there is nothing to publish.
+      - name: Look for the signing key
+        id: key
+        run: |
+          if [ -f packaging/teslerkit.asc ]; then echo "ready=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::No packaging/teslerkit.asc yet, so nothing was published"; fi
+
+      - name: Fetch the newest release
+        if: steps.key.outputs.ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=$(gh release list --limit 1 --json tagName --jq '.[0].tagName')
+          gh release download "$tag" --dir download
+          cd download && sha256sum --check --strict SHA256SUMS
+
+      - name: Sign the repository
+        if: steps.key.outputs.ready
+        env:
+          KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          test -n "$KEY" || { echo "::error::The APT_SIGNING_KEY secret is missing"; exit 1; }
+          sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils dpkg-dev
+          GNUPGHOME=$(mktemp -d); export GNUPGHOME
+          printf '%s\n' "$KEY" | gpg --batch --quiet --import
+          id=$(gpg --batch --list-secret-keys --with-colons | awk -F: '$1=="fpr"{print $10; exit}')
+          # Users already trust the key in the package. A different one would break their updates.
+          known=$(gpg --batch --show-keys --with-colons packaging/teslerkit.asc | awk -F: '$1=="fpr"{print $10; exit}')
+          test "$id" = "$known" || { echo "::error::The secret does not match packaging/teslerkit.asc"; exit 1; }
+          cp -r site public
+          packaging/build-apt-repo.sh public "$id" download/*.deb
+          rm -rf "$GNUPGHOME"
+
+      - if: steps.key.outputs.ready
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: public
+      - id: deploy
+        if: steps.key.outputs.ready
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
