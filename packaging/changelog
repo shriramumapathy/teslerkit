@@ -1,3 +1,12 @@
+teslerkit (0.13.0) noble; urgency=medium
+
+  * Conversions are shut in: the tools have no network and can reach only the
+    file being converted, the result and what they need of the system.
+  * A red stop button in the system tray while recording, on every desktop but
+    GNOME, which already has its timer.
+
+ -- TeslerKit developers <noreply@teslerkit.invalid>  Thu, 24 Dec 2026 05:00:00 +0000
+
 teslerkit (0.12.0) noble; urgency=medium
 
   * Packages for 64-bit ARM computers, for Ubuntu and Fedora.

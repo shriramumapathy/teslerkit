@@ -114,6 +114,39 @@ fn markdown_keeps_its_pictures() {
     assert!(!dir.names().iter().any(|n| n.starts_with('.')), "{:?}", dir.names());
 }
 
+/// A document from a stranger must not carry the user's own files into the result.
+#[test]
+fn cannot_reach_other_files() {
+    let dir = Dir::new("reach");
+    fs::create_dir(dir.0.join("mail")).unwrap();
+    let secret = dir.write("secret.svg", "<svg xmlns='http://www.w3.org/2000/svg'><!--TOPSECRET--></svg>");
+    let page = format!("<p>Hello</p><img src='../secret.svg'><img src='{}'>", secret.display());
+    let page = dir.write("mail/page.html", page);
+    let result = Command::new(env!("CARGO_BIN_EXE_teslerkit-convert")).arg(&page).args(["--to", "epub"]).output();
+    // Either it refuses, or the picture is missing. Never the contents.
+    if result.unwrap().status.success() {
+        let book = dir.0.join("mail/page.epub");
+        let all = run("unzip", &["-p", book.to_str().unwrap()]);
+        assert!(all.contains("Hello") && !all.contains("TOPSECRET"), "{all}");
+    }
+
+    // The same for a page lying in the home folder itself.
+    fs::create_dir(dir.0.join("home")).unwrap();
+    fs::create_dir(dir.0.join("home/.keys")).unwrap();
+    dir.write("home/.keys/id.svg", "<svg xmlns='http://www.w3.org/2000/svg'><!--TOPSECRET--></svg>");
+    dir.write("home/near.svg", "<svg xmlns='http://www.w3.org/2000/svg'><!--NEARBY--></svg>");
+    let good = dir.write("home/good.html", "<p>Hello</p><img src='near.svg'>");
+    let bad = dir.write("home/bad.html", "<p>Hello</p><img src='.keys/id.svg'>");
+    for (page, name) in [(good, "good"), (bad, "bad")] {
+        let mut cmd = command(&page, "--to epub");
+        let done = cmd.env("HOME", dir.0.join("home")).output().unwrap().status.success();
+        let book = dir.0.join(format!("home/{name}.epub"));
+        let all = if done { run("unzip", &["-p", book.to_str().unwrap()]) } else { String::new() };
+        assert!(!all.contains("TOPSECRET"));
+        assert_eq!(all.contains("NEARBY"), name == "good");
+    }
+}
+
 #[test]
 fn office_files_become_pdf() {
     let dir = Dir::new("office");

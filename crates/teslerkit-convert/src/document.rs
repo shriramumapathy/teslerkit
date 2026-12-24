@@ -1,7 +1,7 @@
 //! Documents. The tools for them are large, so they are optional and looked up when needed:
 //! LibreOffice for Office files, Pandoc for text documents, Ghostscript for smaller PDFs.
 use crate::{
-    execute, explain,
+    confine, execute, explain,
     media::{Format, Level},
     program, Workspace,
 };
@@ -68,7 +68,7 @@ fn shrink_pdf(input: &Path, level: Level, work: &Workspace) -> Result<()> {
     need("gs", "Ghostscript", "ghostscript")?;
     // Ghostscript reads percent signs in names as page numbers, so use plain names.
     symlink(input, work.temp.join("input.pdf"))?;
-    let mut cmd = program("gs");
+    let mut cmd = program("gs", work, vec![input.to_owned()])?;
     cmd.current_dir(&work.temp).args(["-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=pdfwrite"]);
     cmd.arg("-dCompatibilityLevel=1.7");
     match level {
@@ -127,13 +127,19 @@ fn office_to_pdf(input: &Path, extension: &str, work: &Workspace) -> Result<()> 
     fs::write(user.join("registrymodifications.xcu"), PROFILE)?;
     symlink(input, work.temp.join(format!("input.{extension}")))?;
     let profile = work.temp.join("profile");
-    let mut cmd = program("soffice");
-    offline(&mut cmd);
-    cmd.current_dir(&work.temp)
-        .arg(format!("-env:UserInstallation=file://{}", profile.display()))
-        .args(["--headless", "--norestore", "--convert-to", "pdf", "--outdir", "."])
-        .arg(format!("input.{extension}"));
-    execute(cmd, |_| None)?;
+    let run = || {
+        let mut cmd = program("soffice", work, vec![input.to_owned()])?;
+        offline(&mut cmd);
+        cmd.current_dir(&work.temp)
+            .arg(format!("-env:UserInstallation=file://{}", profile.display()))
+            .args(["--headless", "--norestore", "--convert-to", "pdf", "--outdir", "."])
+            .arg(format!("input.{extension}"));
+        let done = execute(cmd, |_| None);
+        confine::tidy_sockets();
+        done
+    };
+    // With a new profile it wants to restart once, which fails while its old socket is in the way.
+    run().or_else(|_| run())?;
     // LibreOffice reports success even when it could not open the file.
     let made = work.temp.join("input.pdf");
     ensure!(made.exists(), "this file is damaged, protected by a password or not supported");
@@ -145,7 +151,12 @@ fn pandoc(input: &Path, extension: &str, to: Format, output: &Path, work: &Works
     let from = reader(extension).context("this type cannot be read")?;
     let folder = work.partial.parent().context("no folder")?;
     let title = input.file_stem().unwrap_or_default().to_string_lossy().replace(['\n', '\r'], " ");
-    let mut cmd = program("pandoc");
+    if to == Format::Md {
+        fs::create_dir(&work.media)?;
+    }
+    let mut read = vec![input.to_owned()];
+    read.extend(confine::surroundings(input));
+    let mut cmd = program("pandoc", work, read)?;
     offline(&mut cmd);
     cmd.current_dir(folder).args(["--standalone", "--from", from]);
     let mut beside = std::ffi::OsString::from("--resource-path=");
@@ -183,6 +194,8 @@ fn take(from: &Path, to: &Path) -> Result<()> {
 
 /// Gives the pictures of a Markdown file a lasting folder and points the text at it.
 pub fn keep_media(work: &Workspace, folder: &Path, stem: &str) -> Result<Option<PathBuf>> {
+    // Fails if there are pictures in it.
+    let _ = fs::remove_dir(&work.media);
     if !work.media.exists() {
         return Ok(None);
     }

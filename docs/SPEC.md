@@ -56,8 +56,8 @@ background removal for the camera.
 - Finished captures are saved to Pictures or Videos and listed in the history. Deleting a
   recording asks whether to move the file to the trash too. Deleting a screenshot only removes it
   from the history; the file stays in Pictures.
-- A red indicator with a stop button is visible for the whole recording. Only on GNOME so far.
-  Elsewhere the panel has the stop button.
+- A red indicator with a stop button is visible for the whole recording: a timer in GNOME's top bar,
+  an icon in the system tray elsewhere. Without a tray, only the panel has the stop button.
 - Losing a device mid-recording ends the recording and keeps everything up to that point.
 - A crash or power cut must not lose the recording: v1 writes MKV and repackages it as MP4 when
   it ends.
@@ -216,7 +216,8 @@ For every X11 desktop except GNOME and KDE. `teslerkit-session` decides which on
 ### D-Bus interface `dev.teslerkit.Recorder1`
 
 `teslerkit-record` owns `dev.teslerkit.Recorder` exactly while it records. The extension shows the red
-timer for as long as the name exists, and calls `Stop()` when it is clicked.
+timer for as long as the name exists, and calls `Stop()` when it is clicked. On other desktops the
+recorder puts its own icon in the tray, as a `StatusNotifierItem`.
 
 ### Capture rules learned from testing
 
@@ -249,8 +250,15 @@ timer for as long as the name exists, and calls `Stop()` when it is clicked.
   the clipboard itself.
 - No network access and no telemetry. Updates come from apt.
 - Screen recording always goes through the system's permission dialog.
-- FFmpeg and libvips parse untrusted files, so conversion runs in its own process with no
-  network and with access only to the input and the output folder.
+- The conversion tools parse untrusted files, so each one is shut in (`confine.rs`), and so is
+  everything it starts:
+  - **Files:** it can read the system's programs and settings, the user's fonts and the input. It can
+    write the result and the job's temporary folder. Nothing else, enforced by Landlock.
+  - **Network:** none, enforced by a seccomp filter.
+  - Pandoc may also read what lies next to the document, because its pictures do. For a document in
+    the home folder itself, that is only the pictures there.
+  - LibreOffice makes a local socket in `/tmp`. It may create it there, but not read or delete.
+  - On a kernel without Landlock the file limits do not apply. Ubuntu, Fedora and Arch all have it.
 
 ## 6. Budgets
 
@@ -262,8 +270,8 @@ timer for as long as the name exists, and calls `Stop()` when it is clicked.
 | Longest gap between recorded frames | 100 ms |
 | Package size, without dependencies | 10 MB |
 
-The clipboard budgets are checked in CI in a headless GNOME session. `teslerkit-synctest` checks
-the recording ones.
+CI checks the idle memory, in `packaging/smoke-test.sh`. The time to open the panel was measured by hand
+in a headless GNOME session. `teslerkit-synctest` checks the recording limits.
 
 ## 7. Publishing
 
@@ -296,7 +304,7 @@ avoids shipping the codecs ourselves. This needs a proper check.
 
 | Risk | Plan |
 |---|---|
-| GNOME releases break the extension, twice a year | Keep it small. Test against the beta in CI |
+| GNOME releases break the extension, twice a year | Keep it small. Testing against the beta in CI is planned, not built |
 | Plasma changes what it offers apps. 6.8 dropped the older clipboard protocol | Both are supported. It must still be tried on a full Plasma 6 desktop |
 | Users must log out once after installing | First-run guide says so |
 | Software H.264 encoding is slow at 4K | Use the graphics card's encoder when present. Not built: it needs testing on real graphics cards |

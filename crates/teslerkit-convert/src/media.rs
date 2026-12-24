@@ -1,4 +1,5 @@
 //! What a file contains, and the FFmpeg and libvips arguments that turn it into something else.
+use crate::confine::{confine, Reach};
 use anyhow::{bail, Context, Result};
 use std::{path::Path, process::Command};
 
@@ -97,13 +98,11 @@ pub fn file_arg(path: &Path) -> Result<String> {
     Ok(format!("file:{}", path.to_str().context("the file name is not valid UTF-8")?))
 }
 
-fn ffprobe(args: &[&str], input: &str) -> Result<String> {
-    let out = Command::new("ffprobe")
-        .args(["-v", "error"])
-        .args(args)
-        .arg(input)
-        .output()
-        .context("FFmpeg is not installed")?;
+fn ffprobe(args: &[&str], input: &Path) -> Result<String> {
+    let mut cmd = Command::new("ffprobe");
+    cmd.args(["-v", "error"]).args(args).arg(file_arg(input)?);
+    confine(&mut cmd, &Reach { read: vec![input.to_owned()], ..Default::default() })?;
+    let out = cmd.output().context("FFmpeg is not installed")?;
     if !out.status.success() {
         bail!("this file is damaged or not a video or sound file");
     }
@@ -111,14 +110,13 @@ fn ffprobe(args: &[&str], input: &str) -> Result<String> {
 }
 
 pub fn probe(path: &Path) -> Result<Info> {
-    let input = file_arg(path)?;
     let entries = "stream=codec_type,codec_name:stream_disposition=attached_pic:format=duration";
-    let text = ffprobe(&["-show_entries", entries, "-of", "compact=p=0"], &input)?;
+    let text = ffprobe(&["-show_entries", entries, "-of", "compact=p=0"], path)?;
     let mut info = parse_probe(&text);
     if info.seconds.is_none() && info.video.is_some() {
         // Browsers record without writing the length, so look at the last picture instead.
         let args = ["-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0"];
-        info.seconds = ffprobe(&args, &input)?
+        info.seconds = ffprobe(&args, path)?
             .lines()
             .filter_map(|l| l.trim_end_matches(',').parse::<f64>().ok())
             .reduce(f64::max)

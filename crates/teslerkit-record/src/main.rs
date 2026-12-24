@@ -2,6 +2,7 @@
 mod desktop;
 mod pipeline;
 mod portal;
+mod tray;
 mod x11;
 
 use ashpd::desktop::ResponseError;
@@ -282,8 +283,11 @@ fn record(args: &Args, runtime: &tokio::runtime::Runtime, bus: &zbus::Connection
         output: working.clone(),
     })?;
     runtime.block_on(desktop::announce(bus, stop.clone()))?;
+    let indicator = runtime.spawn(tray::show(bus.clone(), stop.clone()));
     let result = run(&pipe, args.seconds.map(Duration::from_secs), &stop);
     let _ = pipe.set_state(gst::State::Null);
+    indicator.abort();
+    runtime.block_on(tray::hide(bus));
     runtime.block_on(desktop::withdraw(bus));
 
     let problem = match result {

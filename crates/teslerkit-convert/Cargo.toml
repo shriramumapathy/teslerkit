@@ -10,3 +10,5 @@ teslerkit-session = { path = "../teslerkit-session" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 ctrlc = { version = "3", features = ["termination"] }
+landlock = "0.4"
+libc = "0.2"

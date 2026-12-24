@@ -25,6 +25,11 @@ sleep 1
 printf 'copied on purpose' | xclip -selection clipboard
 wait_for listed 'copied on purpose'
 
+# The limit is in docs/SPEC.md, section 6.
+memory=$(awk '/^Pss:/ {print $2}' "/proc/$(pgrep -n -f '^/usr/.*teslerkit-daemon')/smaps_rollup")
+echo "idle memory $((memory / 1024)) MB"
+[ "$memory" -lt 51200 ]
+
 echo "== panel"
 teslerkit-panel > panel.log 2>&1 &
 wait_for xdotool search --onlyvisible --name '^TeslerKit$'
@@ -51,4 +56,15 @@ teslerkit-convert --to gif r.mp4 > /dev/null
 ffmpeg -v error -ss 1 -i r.mp4 -frames:v 1 p.png
 for format in webp avif jpg; do teslerkit-convert --to $format p.png > /dev/null; done
 for file in r.webm r.gif p.webp p.avif p.jpg; do ffprobe -v error "$file"; done
+
+echo "== a document cannot reach other files"
+if command -v pandoc > /dev/null; then
+  mkdir mail
+  echo '<svg xmlns="http://www.w3.org/2000/svg"><!--TOPSECRET--></svg>' > secret.svg
+  echo '<p>Hello</p><img src="../secret.svg">' > mail/page.html
+  teslerkit-convert --to epub mail/page.html > /dev/null 2>&1 || true
+  ! unzip -p mail/page.epub 2> /dev/null | grep -q TOPSECRET
+else
+  echo "skipped: no Pandoc"
+fi
 echo "== all good"

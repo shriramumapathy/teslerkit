@@ -1,8 +1,10 @@
 //! Converts or compresses one file. Prints "progress <percent>" while working, then
 //! "saved <path>" or, with --estimate, "size <bytes>".
+mod confine;
 mod document;
 mod media;
 
+use confine::{confine, Reach};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use clap::Parser;
 use media::{H264, Format, Info, Kind, Level};
@@ -126,6 +128,8 @@ fn run(args: &Args) -> Result<()> {
         temp,
     };
     fs::create_dir(&work.temp).context("could not create a temporary folder")?;
+    // Made in advance, because the tools may only write to this one file in the user's folder.
+    fs::File::create_new(&work.partial).map_err(|e| explain(&e.to_string()))?;
 
     match args.to.kind() {
         Kind::Image => image(&input, args, &work)?,
@@ -179,7 +183,7 @@ fn image(input: &Path, args: &Args, work: &Workspace) -> Result<()> {
     let link = work.temp.join("input");
     symlink(input, &link)?;
     let made = work.temp.join(format!("out.{}", args.to.extension()));
-    let mut cmd = program("vips");
+    let mut cmd = program("vips", work, vec![input.to_owned()])?;
     // Both also turn the picture upright.
     let task = if args.resize.is_some() { "thumbnail" } else { "autorot" };
     cmd.current_dir(&work.temp).args([task, "input"]);
@@ -255,7 +259,7 @@ fn ffmpeg(
     work: &Workspace,
     part: (f64, f64),
 ) -> Result<()> {
-    let mut cmd = program("ffmpeg");
+    let mut cmd = program("ffmpeg", work, vec![input.to_owned()])?;
     cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1", "-i"]);
     // Two-pass statistics are written to the current folder.
     cmd.arg(media::file_arg(input)?).args(options).current_dir(&work.temp);
@@ -271,11 +275,18 @@ fn ffmpeg(
     Ok(())
 }
 
-/// Lower priority, so the desktop stays responsive during long jobs.
-fn program(name: &str) -> Command {
+/// Lower priority, so the desktop stays responsive during long jobs. It can read only `read` and write
+/// only the result and the job's temporary folder.
+fn program(name: &str, work: &Workspace, read: Vec<PathBuf>) -> Result<Command> {
     let mut cmd = Command::new("nice");
-    cmd.args(["-n", "10", name]);
-    cmd
+    cmd.args(["-n", "10", name]).env("TMPDIR", &work.temp);
+    let own = work.temp.clone();
+    let mut write = vec![work.partial.clone(), work.temp.clone()];
+    write.extend(work.media.exists().then(|| work.media.clone()));
+    confine(&mut cmd, &Reach { read, write, local_sockets: name == "soffice" })?;
+    // Some keep small files here, and would otherwise look for the user's.
+    cmd.env("XDG_RUNTIME_DIR", own);
+    Ok(cmd)
 }
 
 /// Runs a tool to its end. `progress` finds out from a line of output how far it is, from 0 to 1.

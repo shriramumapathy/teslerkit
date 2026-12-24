@@ -60,7 +60,7 @@ pub async fn withdraw(bus: &Connection) {
 
 const NOTIFY: (&str, &str) = ("org.freedesktop.Notifications", "/org/freedesktop/Notifications");
 
-const PATIENCE: std::time::Duration = std::time::Duration::from_secs(2);
+pub const PATIENCE: std::time::Duration = std::time::Duration::from_secs(2);
 
 async fn send(bus: &Connection, title: &str, body: &str, actions: &[&str]) -> Result<u32> {
     let hints = std::collections::HashMap::<&str, zbus::wire::Variant<'_>>::new();
